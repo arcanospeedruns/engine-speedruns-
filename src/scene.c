@@ -253,6 +253,7 @@ static void parse_entities_v1(const cJSON *root, Scene *s, JsonErrors *e) {
         } else {
             Entity *ent = &s->entities[s->entity_count];
             memset(ent, 0, sizeof *ent);
+            ent->visible = true;
             parse_entity_v1(item, p, s, ent, e);
             // id repetido é erro: o id é como a cena (e a IA) se refere à entidade.
             for (int j = 0; j < s->entity_count; j++) {
@@ -333,8 +334,8 @@ bool scene_load(const char *file_path, Scene *out, JsonErrors *errors) {
     static const char *const keys_v1[] = {"format", "version", "tick_rate", "window", "sprites",
                                           "entities", NULL};
     static const char *const keys_v2[] = {"format", "version", "tick_rate", "seed", "window",
-                                          "sprites", "actions", "vars", "prefabs", "entities",
-                                          "rules", NULL};
+                                          "sprites", "actions", "vars", "states", "prefabs",
+                                          "entities", "rules", NULL};
     if (version_ok) jc_check_keys(root, "$", version == 1 ? keys_v1 : keys_v2, errors);
 
     sc_read_int(root, "tick_rate", "$", false, 60, 1, 1000, &out->tick_rate, errors);

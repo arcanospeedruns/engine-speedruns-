@@ -205,8 +205,20 @@ void jc_unknown_reference(JsonErrors *e, const char *path, const char *what, con
     }
 }
 
+const char *jc_find_hint(const JcHint *hints, const char *field) {
+    for (int i = 0; hints != NULL && hints[i].field != NULL; i++) {
+        if (strcmp(hints[i].field, field) == 0) return hints[i].hint;
+    }
+    return NULL;
+}
+
 void jc_check_keys(const cJSON *obj, const char *path, const char *const *allowed,
                    JsonErrors *e) {
+    jc_check_keys_hint(obj, path, allowed, NULL, e);
+}
+
+void jc_check_keys_hint(const cJSON *obj, const char *path, const char *const *allowed,
+                        const JcHint *hints, JsonErrors *e) {
     jc_check_duplicates(obj, path, e);
     int n = 0;
     while (allowed[n] != NULL) n++;
@@ -222,9 +234,14 @@ void jc_check_keys(const cJSON *obj, const char *path, const char *const *allowe
         jc_child_path(p, sizeof p, path, item->string);
         char list[MAX_ERROR_MESSAGE / 2];
         jc_join(list, sizeof list, allowed, n);
-        // Sugere o campo aceito mais parecido, se for bem parecido.
+        // Dica para campos inventados comuns; senão, o campo aceito mais
+        // parecido, se for bem parecido.
+        const char *hint = jc_find_hint(hints, item->string);
         const char *best = jc_closest(item->string, allowed, n);
-        if (best != NULL) {
+        if (hint != NULL) {
+            jc_error(e, p, "unknown_field", "campo desconhecido; %s. Campos aceitos aqui: %s",
+                     hint, list);
+        } else if (best != NULL) {
             jc_error(e, p, "unknown_field",
                      "campo desconhecido; você quis dizer \"%s\"? Campos aceitos aqui: %s", best, list);
         } else {

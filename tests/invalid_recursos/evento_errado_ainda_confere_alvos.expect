@@ -1,0 +1,3 @@
+"path":"\$\.rules\[5\]\.when\.colision","code":"unknown_field"
+Eventos: collision, exits_window, action_pressed, every_ticks
+"path":"\$\.rules\[5\]\.do\[2\]\.set_position\.target","code":"wrong_context"

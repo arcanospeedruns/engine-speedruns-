@@ -61,6 +61,21 @@ void jc_check_duplicates(const cJSON *obj, const char *path, JsonErrors *e);
 // (terminada em NULL). Sugere a chave aceita mais parecida.
 void jc_check_keys(const cJSON *obj, const char *path, const char *const *allowed, JsonErrors *e);
 
+// Dica para um campo que não existe mas que costuma ser tentado (ex.:
+// "follow" numa entidade), apontando o recurso certo.
+typedef struct {
+    const char *field;
+    const char *hint;
+} JcHint;
+
+// Igual a jc_check_keys, mas se o campo desconhecido está em `hints`
+// (terminada em {NULL, NULL}), a mensagem traz a dica dele.
+void jc_check_keys_hint(const cJSON *obj, const char *path, const char *const *allowed,
+                        const JcHint *hints, JsonErrors *e);
+
+// Dica de `hints` para `field`, ou NULL.
+const char *jc_find_hint(const JcHint *hints, const char *field);
+
 // Nome de `names` (n itens) mais parecido com `word`, ou NULL se nenhum é
 // parecido o bastante (até 2 letras de diferença).
 const char *jc_closest(const char *word, const char *const *names, int n);

@@ -34,9 +34,15 @@ typedef struct {
     uint32_t held_prev;        // ações apertadas no passo anterior
     bool restart;              // pedido de restart, aplicado no fim do passo
 
+    int state;                 // estado atual (índice em Scene.states; 0 se não há estados)
+    int next_state;            // pedido de set_state, aplicado no fim do passo (-1 = nenhum)
+    long long state_tick;      // passos desde que entrou no estado atual
+
     // Erros de execução (aparecem no --dump-state).
     long long dropped_spawns;  // spawns ignorados por falta de espaço
     long long first_drop_tick; // total_ticks do primeiro deles
+    long long dropped_timers;  // start_timer ignorados (entidade já com MAX_ENTITY_TIMERS)
+    long long first_timer_drop_tick;
 } World;
 
 // Prepara o mundo a partir da cena (semente, variáveis, entidades).
@@ -45,6 +51,10 @@ void world_init(World *w, const Scene *s);
 // Avança um passo de `dt` segundos. `held` tem um bit por ação de
 // Scene.actions: bit i ligado = ação i apertada neste passo.
 void world_step(World *w, const Scene *s, uint32_t held, float dt);
+
+// true se a entidade existe no jogo no estado atual ("active_in").
+// Inativa: parada, invisível e fora de colisões e eventos.
+bool world_entity_active(const World *w, const Entity *e);
 
 // Texto da entidade com as {variáveis} já substituídas pelos valores.
 void world_text(const World *w, const Scene *s, const Entity *e, char *out, size_t size);

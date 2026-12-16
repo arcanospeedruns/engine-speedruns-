@@ -151,7 +151,11 @@ static void draw(const Engine *g) {
         }
         order[j] = i;
     }
-    for (int i = 0; i < w->count; i++) draw_entity(g, &w->entities[order[i]]);
+    for (int i = 0; i < w->count; i++) {
+        // Escondida (hide) ou fora do estado atual (active_in): não aparece.
+        const Entity *e = &w->entities[order[i]];
+        if (e->visible && world_entity_active(w, e)) draw_entity(g, e);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -167,6 +171,25 @@ static void print_write_error(const char *path, const char *what) {
 }
 
 #if !defined(PLATFORM_WEB)
+// Fim de uma execução com --frames que deu certo. Toda resposta da engine
+// é um documento JSON em stdout; se o estado já foi para stdout
+// (--dump-state -), ele é a resposta e não imprimimos outro.
+static void print_run_ok(const Engine *g, const char *scene_path, const char *dump_path) {
+    if (dump_path != NULL && strcmp(dump_path, "-") == 0) return;
+    fputs("{\"ok\":true,\"file\":", stdout);
+    json_write_string(stdout, scene_path);
+    printf(",\"ticks\":%lld", g->ticks);
+    if (g->screenshot_path != NULL) {
+        fputs(",\"screenshot\":", stdout);
+        json_write_string(stdout, g->screenshot_path);
+    }
+    if (dump_path != NULL) {
+        fputs(",\"dump_state\":", stdout);
+        json_write_string(stdout, dump_path);
+    }
+    fputs("}\n", stdout);
+}
+
 // Devolve false (e imprime o erro) se não conseguiu gravar o arquivo.
 static bool dump_state(const Engine *g, const char *path) {
     bool to_stdout = strcmp(path, "-") == 0;
@@ -336,6 +359,7 @@ int main(int argc, char **argv) {
         g->headless = true;
         while (g->ticks < g->frame_limit) step_once(g);
         if (dump_path != NULL && !dump_state(g, dump_path)) return 1;  // erro já impresso
+        print_run_ok(g, scene_path, dump_path);
         return 0;
     }
 #endif
@@ -372,6 +396,7 @@ int main(int argc, char **argv) {
     // segundo documento JSON depois dele.
     if (g->screenshot_failed) rc = 1;
     else if (dump_path != NULL && !dump_state(g, dump_path)) rc = 1;
+    else if (g->frame_limit > 0) print_run_ok(g, scene_path, dump_path);
 #endif
 
     for (int i = 0; i < g->scene.sprite_count; i++) UnloadTexture(g->textures[i]);

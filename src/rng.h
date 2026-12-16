@@ -25,4 +25,12 @@ static inline double rng_range(uint64_t *state, double min, double max) {
     return min + (max - min) * unit;
 }
 
+// Inteiro em [a, b] (inclusive), como double. Mesmo sorteio de rng_range,
+// arredondado para baixo; o min() cobre o caso raro de cair exatamente em b+1.
+static inline double rng_int(uint64_t *state, double a, double b) {
+    double v = a + (double)(long long)((b - a + 1) * ((double)(rng_next(state) >> 11) *
+                                                      (1.0 / 9007199254740992.0)));
+    return v > b ? b : v;
+}
+
 #endif

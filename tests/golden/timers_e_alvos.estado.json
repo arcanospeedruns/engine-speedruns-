@@ -1,0 +1,6 @@
+{"format":"engine-state","version":2,"tick":40,"time":0.666666667,"scene_tick":40,"state":"depois","state_tick":10,"vars":{"tiques":4,"limite":3,"pedras":31,"sorteio":1},"entities":[
+  {"id":"relogio","position":[0,0],"velocity":[0,0],"layer":0,"tags":[],"timers":{"tique":10}},
+  {"id":"p2","prefab":"pedra","position":[80,60],"velocity":[0,60],"layer":0,"tags":["pedra"],"shape":{"rect":[10,10],"color":[255,255,255,255]}},
+  {"id":"so_depois","position":[20,10],"velocity":[60,0],"layer":0,"tags":[]},
+  {"id":"pedra#1","prefab":"pedra","position":[203.900238,110],"velocity":[6,60],"layer":0,"tags":["pedra"],"shape":{"rect":[10,10],"color":[255,255,255,255]},"visible":false}
+],"runtime_errors":[]}

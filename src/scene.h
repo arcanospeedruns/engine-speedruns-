@@ -23,7 +23,7 @@
 #define SCENE_VERSION_MAX 2
 
 #define MAX_SPRITES 64
-#define MAX_SCENE_ENTITIES 256     // entidades declaradas em "entities"
+#define MAX_SCENE_ENTITIES 1024    // entidades iniciais, já contando as geradas por "grid"
 #define MAX_PREFABS 64
 #define MAX_ACTIONS 32             // cabe num uint32_t (um bit por ação)
 #define MAX_KEYS_PER_ACTION 8
@@ -37,6 +37,11 @@
 #define MAX_PATH_LEN 256
 #define MAX_TITLE 128
 #define MAX_TEXT 128
+#define MAX_STATES 32              // cabe num uint32_t (um bit por estado)
+#define MAX_TIMERS 32              // nomes de timer diferentes na cena (um bit por nome)
+#define MAX_ENTITY_TIMERS 4        // timers rodando ao mesmo tempo numa entidade
+#define MAX_CHOICES 8              // opções de {"choice": [...]}
+#define MAX_GRID 64                // colunas ou linhas de um "grid"
 
 // Limite de valores numéricos em geral (posição, velocidade, variáveis).
 #define NUMBER_LIMIT 1e7
@@ -78,6 +83,7 @@ typedef enum {
 
 typedef struct {
     BehaviorKind kind;
+    uint32_t active_in;        // estados em que funciona (bit i = Scene.states[i]); 0 = todos
     int up, down, left, right; // axis_move: índice em Scene.actions, -1 = não usa
     float speed;               // axis_move e v1_input, pixels por segundo
     bool clamp;                // axis_move: não deixa sair da janela
@@ -85,6 +91,13 @@ typedef struct {
 } Behavior;
 
 typedef enum { SHAPE_NONE, SHAPE_RECT, SHAPE_CIRCLE } ShapeKind;
+
+// Timer rodando numa entidade: quando `left` chega a 0, dispara o evento
+// {"timer": nome} com a entidade como "self".
+typedef struct {
+    int name;                  // índice em Scene.timers
+    int left;                  // passos que faltam
+} EntityTimer;
 
 // Uma entidade: algo que existe na cena. Todos os componentes são
 // opcionais; os has_* dizem quais existem. A mesma struct serve para
@@ -119,8 +132,15 @@ typedef struct {
     int behavior_count;
     Behavior behaviors[MAX_BEHAVIORS];
 
+    int lifetime;              // passos até ser destruída (0 = para sempre)
+    bool visible;              // false = não é desenhada (ações hide/show)
+    uint32_t active_in;        // estados em que existe no jogo; 0 = todos
+    int timer_count;
+    EntityTimer timers[MAX_ENTITY_TIMERS];
+
     // Estado de execução (usado só em world.c).
     bool dead;                 // marcada para sumir no fim do passo
+    uint32_t timers_fired;     // timers que chegaram a 0 NESTE passo (bit = Scene.timers)
     unsigned outside;          // bordas (SIDE_*) pelas quais está totalmente fora
     unsigned just_left;        // bordas pelas quais saiu NESTE passo
 } Entity;
@@ -137,7 +157,9 @@ typedef enum {
     EVENT_EXITS_WINDOW,
     EVENT_ACTION_PRESSED,
     EVENT_EVERY_TICKS,
-    EVENT_START
+    EVENT_START,
+    EVENT_TIMER,               // um timer da entidade chegou a 0
+    EVENT_ENTERS_STATE         // primeiro passo num estado
 } EventKind;
 
 typedef struct {
@@ -147,47 +169,88 @@ typedef struct {
     unsigned sides;            // exits_window (bits SIDE_*)
     int action;                // action_pressed
     int every;                 // every_ticks
+    int timer;                 // timer: índice em Scene.timers
+    int state;                 // enters_state: índice em Scene.states
 } RuleEvent;
 
 typedef enum { CMP_EQ, CMP_NE, CMP_LT, CMP_LTE, CMP_GT, CMP_GTE } CompareOp;
 
+// Um número de ação ou condição. Pode ser fixo (5) ou um objeto
+// estruturado, calculado na hora em que a ação roda:
+//   {"var": "x"}             valor da variável
+//   {"count": "tag"}         quantas entidades vivas têm a tag
+//   {"random": [min, max]}   real sorteado no intervalo
+//   {"random_int": [a, b]}   inteiro sorteado de a até b (inclusive)
+//   {"choice": [v1, v2...]}  um dos números, sorteado
+// e em todos os objetos, opcionais, "mul" e "add": resultado = base * mul + add.
+// Não há expressões em texto: só estas formas, conferidas antes de rodar.
+typedef enum {
+    VALUE_NUMBER, VALUE_VAR, VALUE_COUNT, VALUE_RANDOM, VALUE_RANDOM_INT, VALUE_CHOICE
+} ValueKind;
+
 typedef struct {
-    int var;
+    ValueKind kind;
+    int ref;                   // VAR: índice em Scene.vars; COUNT: índice em Scene.tags
+    double a, b;               // NUMBER: a; RANDOM e RANDOM_INT: [a, b]
+    double mul, add;
+    int choice_count;
+    double choices[MAX_CHOICES];
+} Value;
+
+// Condição: compara uma variável ou uma contagem de tag com um valor,
+// ou confere o estado atual do jogo.
+typedef enum { COND_VAR, COND_COUNT, COND_STATE } CondKind;
+
+typedef struct {
+    CondKind kind;
+    int ref;                   // VAR: variável; COUNT: tag; STATE: estado
     CompareOp op;
-    double value;
+    Value value;
 } Condition;
 
-// Quem a ação afeta: as entidades do evento ("a", "b", "self") ou um id.
-typedef enum { TARGET_A, TARGET_B, TARGET_SELF, TARGET_ID } TargetKind;
+// Quem a ação afeta: as entidades do evento ("a", "b", "self"), a última
+// criada por spawn nesta regra ("spawned"), um id ou todas com uma tag.
+typedef enum { TARGET_A, TARGET_B, TARGET_SELF, TARGET_SPAWNED, TARGET_ID, TARGET_TAG } TargetKind;
 
 typedef struct {
     TargetKind kind;
     char id[MAX_NAME];         // só para TARGET_ID
+    int tag;                   // só para TARGET_TAG
 } Target;
 
 typedef enum {
     DO_ADD_VAR, DO_SET_VAR, DO_DESTROY, DO_SPAWN, DO_SET_POSITION,
-    DO_SET_VELOCITY, DO_REFLECT, DO_RANDOM_VELOCITY, DO_RESTART
+    DO_SET_VELOCITY, DO_REFLECT, DO_RANDOM_VELOCITY, DO_RESTART,
+    DO_MOVE, DO_ADD_VELOCITY, DO_START_TIMER, DO_SET_STATE, DO_HIDE, DO_SHOW
 } DoKind;
+
+// reflect: eixo x, eixo y, ou o de menor sobreposição na colisão.
+enum { AXIS_X = 0, AXIS_Y = 1, AXIS_AUTO = 2 };
 
 typedef struct {
     DoKind kind;
     int var;                   // add_var, set_var
-    double value;              // add_var, set_var
-    Target target;             // destroy, set_*, reflect, random_velocity, spawn com "at"
+    Value value;               // add_var, set_var; start_timer: passos
+    Target target;             // destroy, set_*, move, reflect, hide, show, start_timer, spawn "at"
     int prefab;                // spawn: índice em Scene.prefabs
     bool has_at;               // spawn: true = "at" (alvo), false = "position"
-    float x, y;                // spawn "position", set_position, set_velocity
-    float offset_x, offset_y;  // spawn: somado à posição
+    Value pos[2];              // spawn "position", set_position, set_velocity, move, add_velocity
+    Value offset[2];           // spawn: somado à posição
     bool has_velocity;         // spawn: sobrescreve a velocidade do prefab
-    float vx, vy;              // spawn
+    Value vel[2];              // spawn
+    bool has_lifetime;         // spawn: sobrescreve o lifetime do prefab
+    Value lifetime;            // spawn
     bool has_random;           // spawn "random_offset"
     float range_x[2], range_y[2]; // random_velocity e spawn "random_offset"
-    int axis;                  // reflect: 0 = x, 1 = y
+    int axis;                  // reflect: AXIS_*
+    float max_angle;           // reflect "angle_from_offset", em graus (0 = não usa)
+    int timer;                 // start_timer: índice em Scene.timers
+    int state;                 // set_state: índice em Scene.states
 } RuleAction;
 
 typedef struct {
     RuleEvent when;
+    uint32_t active_in;        // estados em que a regra vale; 0 = todos
     int condition_count;
     Condition conditions[MAX_CONDITIONS];
     int action_count;
@@ -213,6 +276,12 @@ typedef struct {
 
     int tag_count;
     char tags[MAX_TAGS][MAX_NAME];
+
+    int state_count;           // 0 = a cena não usa estados
+    char states[MAX_STATES][MAX_NAME];   // o primeiro é o estado inicial
+
+    int timer_count;
+    char timers[MAX_TIMERS][MAX_NAME];
 
     int prefab_count;
     PrefabDef prefabs[MAX_PREFABS];
