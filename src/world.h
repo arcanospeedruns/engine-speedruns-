@@ -32,11 +32,14 @@ typedef struct {
     long long next_spawn;      // número do próximo id gerado ("bala#N")
     uint64_t rng;              // estado do gerador aleatório (rng.h)
     uint32_t held_prev;        // ações apertadas no passo anterior
+    uint32_t held;             // ações apertadas neste passo (action_held)
     bool restart;              // pedido de restart, aplicado no fim do passo
 
     int state;                 // estado atual (índice em Scene.states; 0 se não há estados)
     int next_state;            // pedido de set_state, aplicado no fim do passo (-1 = nenhum)
     long long state_tick;      // passos desde que entrou no estado atual
+
+    float cam_x, cam_y;        // canto superior esquerdo da visão ("camera"); 0,0 sem câmera
 
     // Erros de execução (aparecem no --dump-state).
     long long dropped_spawns;  // spawns ignorados por falta de espaço
@@ -55,6 +58,9 @@ void world_step(World *w, const Scene *s, uint32_t held, float dt);
 // true se a entidade existe no jogo no estado atual ("active_in").
 // Inativa: parada, invisível e fora de colisões e eventos.
 bool world_entity_active(const World *w, const Entity *e);
+
+// true se a entidade está parada no estado atual ("frozen_in").
+bool world_entity_frozen(const World *w, const Entity *e);
 
 // Texto da entidade com as {variáveis} já substituídas pelos valores.
 void world_text(const World *w, const Scene *s, const Entity *e, char *out, size_t size);

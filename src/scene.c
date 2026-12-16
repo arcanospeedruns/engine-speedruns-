@@ -209,7 +209,7 @@ static void parse_entity_v1(const cJSON *obj, const char *path, Scene *s, Entity
     sc_read_pair(obj, "position", path, true, "[x, y]", &ent->x, &ent->y, e);
     sc_read_pair(obj, "velocity", path, false, "[vx, vy]", &ent->vx, &ent->vy, e);
     sc_read_float(obj, "scale", path, false, 1.0f, 0.001, 1000.0, &ent->scale, e);
-    sc_read_float(obj, "rotation", path, false, 0.0f, -360000.0, 360000.0, &ent->rotation, e);
+    sc_read_float(obj, "rotation", path, false, 0.0f, -360000.0, 360000.0, &ent->sprite_rotation, e);
     sc_read_color(obj, "tint", path, (SceneColor){255, 255, 255, 255}, &ent->tint, e);
 
     // "input": { "speed": 200 } — setas/WASD movem a entidade. Vira o
@@ -335,7 +335,7 @@ bool scene_load(const char *file_path, Scene *out, JsonErrors *errors) {
                                           "entities", NULL};
     static const char *const keys_v2[] = {"format", "version", "tick_rate", "seed", "window",
                                           "sprites", "actions", "vars", "states", "prefabs",
-                                          "entities", "rules", NULL};
+                                          "entities", "rules", "camera", NULL};
     if (version_ok) jc_check_keys(root, "$", version == 1 ? keys_v1 : keys_v2, errors);
 
     sc_read_int(root, "tick_rate", "$", false, 60, 1, 1000, &out->tick_rate, errors);

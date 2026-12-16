@@ -30,6 +30,7 @@
 // JSON na saída padrão), 2 = erro de uso na linha de comando (texto em stderr).
 // Cada opção só pode aparecer uma vez.
 #include <errno.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,13 +110,35 @@ static void step_once(Engine *g) {
 
 static Color to_color(SceneColor c) { return (Color){c.r, c.g, c.b, c.a}; }
 
-static void draw_entity(const Engine *g, const Entity *e) {
+// Triângulo isósceles com a ponta para a "frente" (para cima com rotação
+// 0), girado em torno do centro. Só desenho: sinf/cosf aqui não afetam a
+// simulação.
+static void draw_triangle(float x, float y, const Entity *e) {
+    float a = e->rotation * DEG2RAD, c = cosf(a), s = sinf(a);
+    float px[3] = {0, -e->shape_w / 2, e->shape_w / 2};
+    float py[3] = {-e->shape_h / 2, e->shape_h / 2, e->shape_h / 2};
+    Vector2 v[3];
+    for (int i = 0; i < 3; i++) v[i] = (Vector2){x + px[i] * c - py[i] * s, y + px[i] * s + py[i] * c};
+    // A raylib quer os vértices em sentido anti-horário na tela: ponta,
+    // canto esquerdo, canto direito.
+    DrawTriangle(v[0], v[1], v[2], to_color(e->shape_color));
+}
+
+// (ox, oy): canto da câmera, subtraído da posição; 0,0 para "screen_space".
+static void draw_entity(const Engine *g, const Entity *e, float ox, float oy) {
+    float x = e->x - ox, y = e->y - oy;
     // Ordem dentro da entidade: forma, imagem, texto.
-    if (e->shape == SHAPE_RECT) {
-        Rectangle r = {e->x - e->shape_w / 2, e->y - e->shape_h / 2, e->shape_w, e->shape_h};
+    if (e->shape == SHAPE_RECT && e->rotation == 0) {
+        Rectangle r = {x - e->shape_w / 2, y - e->shape_h / 2, e->shape_w, e->shape_h};
         DrawRectangleRec(r, to_color(e->shape_color));
+    } else if (e->shape == SHAPE_RECT) {
+        // Girado em torno do centro: o canto do retângulo fica na origem dada.
+        Rectangle r = {x, y, e->shape_w, e->shape_h};
+        DrawRectanglePro(r, (Vector2){e->shape_w / 2, e->shape_h / 2}, e->rotation, to_color(e->shape_color));
+    } else if (e->shape == SHAPE_TRIANGLE) {
+        draw_triangle(x, y, e);
     } else if (e->shape == SHAPE_CIRCLE) {
-        DrawCircleV((Vector2){e->x, e->y}, e->radius, to_color(e->shape_color));
+        DrawCircleV((Vector2){x, y}, e->radius, to_color(e->shape_color));
     }
     if (e->has_sprite) {
         Texture2D tex = g->textures[e->sprite];
@@ -124,15 +147,15 @@ static void draw_entity(const Engine *g, const Entity *e) {
         // Origem no centro da imagem: a posição da entidade é o centro dela,
         // e a rotação gira em torno do centro.
         Rectangle src = {0, 0, (float)tex.width, (float)tex.height};
-        Rectangle dst = {e->x, e->y, w, h};
+        Rectangle dst = {x, y, w, h};
         Vector2 origin = {w / 2.0f, h / 2.0f};
-        DrawTexturePro(tex, src, dst, origin, e->rotation, to_color(e->tint));
+        DrawTexturePro(tex, src, dst, origin, e->rotation + e->sprite_rotation, to_color(e->tint));
     }
     if (e->has_text) {
         char text[MAX_TEXT * 4];
         world_text(&g->world, &g->scene, e, text, sizeof text);
         int w = MeasureText(text, e->text_size);
-        DrawText(text, (int)e->x - w / 2, (int)e->y - e->text_size / 2, e->text_size,
+        DrawText(text, (int)x - w / 2, (int)y - e->text_size / 2, e->text_size,
                  to_color(e->text_color));
     }
 }
@@ -153,8 +176,11 @@ static void draw(const Engine *g) {
     }
     for (int i = 0; i < w->count; i++) {
         // Escondida (hide) ou fora do estado atual (active_in): não aparece.
+        // Com "camera", o mundo é desenhado deslocado; o HUD ("screen_space") não.
         const Entity *e = &w->entities[order[i]];
-        if (e->visible && world_entity_active(w, e)) draw_entity(g, e);
+        if (!e->visible || !world_entity_active(w, e)) continue;
+        if (e->screen_space) draw_entity(g, e, 0, 0);
+        else draw_entity(g, e, w->cam_x, w->cam_y);
     }
 }
 

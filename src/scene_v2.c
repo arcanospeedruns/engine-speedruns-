@@ -11,6 +11,7 @@
 // com a sugestão mais parecida ("você quis dizer ...?").
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -167,6 +168,15 @@ static void unknown_action(const Scene *s, const char *path, const char *name, J
 }
 
 static void unknown_var(const Scene *s, const char *path, const char *name, JsonErrors *e) {
+    // "jogador.y": tentativa de ler uma entidade como se fosse variável.
+    const char *dot = strchr(name, '.');
+    if (dot != NULL && dot != name && dot[1] != '\0') {
+        jc_error(e, path, "unknown_reference", "variável \"%s\" não existe: não há \"entidade.campo\"; "
+                 "para ler uma entidade use {\"prop\": \"%s\", \"of\": \"%.*s\"} (em \"if\": "
+                 "{\"prop\": \"%s\", \"of\": \"%.*s\", \"gt\": 400})", name, dot + 1, (int)(dot - name),
+                 name, dot + 1, (int)(dot - name), name);
+        return;
+    }
     for (int i = 0; i < s->var_count; i++) names_buf[i] = s->vars[i].name;
     jc_unknown_reference(e, path, "variável", name, "declare em $.vars", names_buf, s->var_count);
 }
@@ -205,12 +215,14 @@ static int read_state_value(const cJSON *v, const char *path, const Scene *s, Js
     return st;
 }
 
-// "active_in": ["menu", "jogo"] -> bits dos estados. Ausente = 0 (todos).
-static uint32_t read_active_in(const cJSON *obj, const char *path, const Scene *s, JsonErrors *e) {
-    const cJSON *list = cJSON_GetObjectItemCaseSensitive(obj, "active_in");
+// Lista de estados ("active_in", "frozen_in"): ["menu", "jogo"] -> bits
+// dos estados. Ausente = 0.
+static uint32_t read_state_list(const cJSON *obj, const char *key, const char *path,
+                                const Scene *s, JsonErrors *e) {
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(obj, key);
     if (list == NULL) return 0;
     char p[MAX_ERROR_TEXT];
-    jc_child_path(p, sizeof p, path, "active_in");
+    jc_child_path(p, sizeof p, path, key);
     if (!cJSON_IsArray(list) || cJSON_GetArraySize(list) == 0) {
         jc_error(e, p, "wrong_type", "esperado array não vazio de estados, ex.: [\"jogo\"], veio %s",
                  cJSON_IsArray(list) ? "array vazio" : jc_type_name(list));
@@ -228,6 +240,11 @@ static uint32_t read_active_in(const cJSON *obj, const char *path, const Scene *
         mask |= 1u << st;
     }
     return mask;
+}
+
+// "active_in": estados em que vale. Ausente = 0 (todos).
+static uint32_t read_active_in(const cJSON *obj, const char *path, const Scene *s, JsonErrors *e) {
+    return read_state_list(obj, "active_in", path, s, e);
 }
 
 // Lê um nome de ação (texto) e devolve o índice, ou -1 com erro.
@@ -373,9 +390,17 @@ static void parse_states(const cJSON *root, Scene *s, JsonErrors *e) {
 
 // Campos inventados comuns em entidades e prefabs, com o recurso certo.
 static const JcHint entity_hints[] = {
-    {"follow", "não há \"follow\"; para uma cauda que segue a cabeça, crie segmentos com spawn \"at\" "
-               "e \"lifetime\" (ver scenes/snake.json)"},
-    {"parent", "não há \"parent\"; para seguir outra entidade use spawn \"at\" com \"lifetime\""},
+    {"follow", "para ficar presa a outra entidade use \"attach_to\": \"id\" (com \"attach_offset\"); "
+               "para uma cauda que segue a cabeça, spawn \"at\" com \"lifetime\" (ver scenes/snake.json)"},
+    {"parent", "use \"attach_to\": \"id\" e \"attach_offset\": [dx, dy]"},
+    {"attach", "use \"attach_to\": \"id\" e \"attach_offset\": [dx, dy]"},
+    {"offset", "use \"attach_offset\": [dx, dy] junto com \"attach_to\""},
+    {"angle", "use \"rotation\": graus (sentido horário; 0 = frente para cima)"},
+    {"hud", "use \"screen_space\": true (posição na tela, não segue a câmera)"},
+    {"fixed", "use \"screen_space\": true (posição na tela, não segue a câmera)"},
+    {"frozen", "use \"frozen_in\": [estados]"}, {"paused", "use \"frozen_in\": [estados]"},
+    {"physics", "use \"body\": {\"gravity\": 900} e \"collider\": {\"box\": [w, h], \"solid\": true}"},
+    {"solid", "\"solid\" fica dentro de \"collider\": {\"box\": [w, h], \"solid\": true}"},
     {"timer", "use \"timers\": {\"nome\": passos} e o evento {\"timer\": \"nome\"}"},
     {"ttl", "use \"lifetime\": passos até ser destruída"},
     {"life", "use \"lifetime\": passos até ser destruída"},
@@ -386,7 +411,7 @@ static const JcHint entity_hints[] = {
     {"state", "use \"active_in\": [estados de $.states]"},
     {"states", "use \"active_in\": [estados de $.states]"},
     {"speed", "a velocidade é \"velocity\": [vx, vy]; para teclas, o comportamento axis_move tem \"speed\""},
-    {"gravity", "não há gravidade pronta; use uma regra every_ticks com a ação add_velocity"},
+    {"gravity", "a gravidade fica em \"body\": {\"gravity\": 900}"},
     {"color", "a cor fica dentro de \"shape\" ou \"text\""},
     {"repeat", "use \"grid\": {\"cols\": n, \"rows\": n, \"spacing\": [dx, dy]}"},
     {"copies", "use \"grid\": {\"cols\": n, \"rows\": n, \"spacing\": [dx, dy]}"},
@@ -431,23 +456,29 @@ static void parse_tags(const cJSON *obj, const char *path, Scene *s, Entity *ent
 
 static void parse_shape(const cJSON *obj, const char *path, Entity *ent, JsonErrors *e) {
     const cJSON *shape = sc_get_object(obj, "shape", path, false,
-                                       "objeto { \"rect\": [w, h] } ou { \"circle\": raio }", e);
+                                       "objeto { \"rect\": [w, h] }, { \"circle\": raio } ou "
+                                       "{ \"triangle\": [w, h] }", e);
     if (shape == NULL) return;
     char p[MAX_ERROR_TEXT];
     jc_child_path(p, sizeof p, path, "shape");
-    static const char *const keys[] = {"rect", "circle", "color", NULL};
+    static const char *const keys[] = {"rect", "circle", "triangle", "color", NULL};
     jc_check_keys(shape, p, keys, e);
     bool has_rect = cJSON_GetObjectItemCaseSensitive(shape, "rect") != NULL;
     bool has_circle = cJSON_GetObjectItemCaseSensitive(shape, "circle") != NULL;
-    if (has_rect == has_circle) {
-        jc_error(e, p, has_rect ? "invalid_value" : "missing_field",
-                 "use exatamente um de \"rect\": [w, h] ou \"circle\": raio");
+    bool has_tri = cJSON_GetObjectItemCaseSensitive(shape, "triangle") != NULL;
+    if (has_rect + has_circle + has_tri != 1) {
+        jc_error(e, p, has_rect + has_circle + has_tri ? "invalid_value" : "missing_field",
+                 "use exatamente um de \"rect\": [w, h], \"circle\": raio ou \"triangle\": [w, h]");
         return;
     }
     ent->shape_color = (SceneColor){255, 255, 255, 255};
     if (has_rect) {
         ent->shape = SHAPE_RECT;
         read_size(shape, "rect", p, true, &ent->shape_w, &ent->shape_h, e);
+    } else if (has_tri) {
+        // Ponta para a "frente" da entidade (para cima com rotação 0).
+        ent->shape = SHAPE_TRIANGLE;
+        read_size(shape, "triangle", p, true, &ent->shape_w, &ent->shape_h, e);
     } else {
         ent->shape = SHAPE_CIRCLE;
         sc_read_float(shape, "circle", p, true, 1, 0.001, NUMBER_LIMIT, &ent->radius, e);
@@ -479,7 +510,7 @@ static void parse_sprite(const cJSON *obj, const char *path, const Scene *s, Ent
         }
     }
     sc_read_float(sp, "scale", p, false, 1.0f, 0.001, 1000.0, &ent->scale, e);
-    sc_read_float(sp, "rotation", p, false, 0.0f, -360000.0, 360000.0, &ent->rotation, e);
+    sc_read_float(sp, "rotation", p, false, 0.0f, -360000.0, 360000.0, &ent->sprite_rotation, e);
     sc_read_color(sp, "tint", p, (SceneColor){255, 255, 255, 255}, &ent->tint, e);
 }
 
@@ -527,13 +558,46 @@ static void parse_text(const cJSON *obj, const char *path, const Scene *s, Entit
 }
 
 static void parse_collider(const cJSON *obj, const char *path, Entity *ent, JsonErrors *e) {
-    const cJSON *c = sc_get_object(obj, "collider", path, false, "objeto { \"box\": [w, h] }", e);
+    const cJSON *c = sc_get_object(obj, "collider", path, false,
+                                   "objeto { \"box\": [w, h], \"solid\": false }", e);
     if (c == NULL) return;
     char p[MAX_ERROR_TEXT];
     jc_child_path(p, sizeof p, path, "collider");
-    static const char *const keys[] = {"box", NULL};
+    static const char *const keys[] = {"box", "solid", NULL};
     jc_check_keys(c, p, keys, e);
     ent->has_collider = read_size(c, "box", p, true, &ent->box_w, &ent->box_h, e);
+    jc_read_bool(c, "solid", p, false, false, &ent->solid, e);
+}
+
+// "body": {"gravity": 900} — física de plataforma: a gravidade soma em vy
+// a cada passo e a entidade não atravessa colliders "solid" (ver world.c).
+static void parse_body(const cJSON *obj, const char *path, Entity *ent, JsonErrors *e) {
+    const cJSON *b = sc_get_object(obj, "body", path, false, "objeto { \"gravity\": px/s² }", e);
+    if (b == NULL) return;
+    char p[MAX_ERROR_TEXT];
+    jc_child_path(p, sizeof p, path, "body");
+    static const char *const keys[] = {"gravity", NULL};
+    jc_check_keys(b, p, keys, e);
+    ent->has_body = true;
+    sc_read_float(b, "gravity", p, false, 0, -1e6, 1e6, &ent->gravity, e);
+}
+
+// "attach_to": "id" e "attach_offset": [dx, dy] — a entidade fica presa a
+// outra (posição dela + offset). O id é conferido depois das entidades
+// (check_attachments), porque pode vir mais abaixo na lista.
+static void parse_attach(const cJSON *obj, const char *path, Entity *ent, JsonErrors *e) {
+    if (cJSON_GetObjectItemCaseSensitive(obj, "attach_to") != NULL) {
+        ent->has_attach = read_name(obj, "attach_to", path, ent->attach, e);
+        ent->attach_dx = ent->attach_dy = 0;
+    }
+    if (cJSON_GetObjectItemCaseSensitive(obj, "attach_offset") != NULL) {
+        sc_read_pair(obj, "attach_offset", path, false, "[dx, dy]", &ent->attach_dx, &ent->attach_dy, e);
+        if (!ent->has_attach) {
+            char p[MAX_ERROR_TEXT];
+            jc_child_path(p, sizeof p, path, "attach_offset");
+            jc_error(e, p, "wrong_context", "\"attach_offset\" só vale junto com \"attach_to\": \"id\"");
+        }
+    }
 }
 
 static const char *const behavior_names[] = {"axis_move", "bounce_window", "wrap_window",
@@ -686,6 +750,19 @@ static void parse_components(const cJSON *obj, const char *path, Scene *s, Entit
     parse_text(obj, path, s, ent, e);
     parse_collider(obj, path, ent, e);
     parse_behaviors(obj, path, s, ent, e);
+    sc_read_float(obj, "rotation", path, false, ent->rotation, -360000.0, 360000.0, &ent->rotation, e);
+    parse_body(obj, path, ent, e);
+    jc_read_bool(obj, "screen_space", path, false, ent->screen_space, &ent->screen_space, e);
+    parse_attach(obj, path, ent, e);
+    if (cJSON_GetObjectItemCaseSensitive(obj, "frozen_in") != NULL)
+        ent->frozen_in = read_state_list(obj, "frozen_in", path, s, e);
+    // Corpo sem caixa não teria com o que bater nos sólidos.
+    if (ent->has_body && !ent->has_collider) {
+        char bp[MAX_ERROR_TEXT];
+        jc_child_path(bp, sizeof bp, path, "body");
+        jc_error(e, bp, "missing_field", "\"body\" precisa de \"collider\": {\"box\": [w, h]} na "
+                 "mesma entidade (é a caixa que bate nos sólidos)");
+    }
 }
 
 // Valores padrão de uma entidade nova (sem prefab).
@@ -700,7 +777,8 @@ static void entity_defaults(Entity *ent) {
 }
 
 #define COMPONENT_KEYS "velocity", "layer", "tags", "shape", "sprite", "text", "collider", \
-                       "behaviors", "lifetime", "visible", "active_in", "timers"
+                       "behaviors", "lifetime", "visible", "active_in", "timers", "rotation", \
+                       "body", "screen_space", "attach_to", "attach_offset", "frozen_in"
 
 static void parse_prefabs(const cJSON *root, Scene *s, JsonErrors *e) {
     const char *path = "$.prefabs";
@@ -842,17 +920,91 @@ static void parse_entities(const cJSON *root, Scene *s, JsonErrors *e) {
     }
 }
 
+// Confere um "attach_to" de `obj` (entidade ou prefab no JSON): o id tem
+// que ser de uma entidade da cena e não pode ser a própria entidade.
+static void check_attach_of(const cJSON *obj, const char *path, const Scene *s, JsonErrors *e) {
+    const cJSON *to = cJSON_GetObjectItemCaseSensitive(obj, "attach_to");
+    if (!cJSON_IsString(to) || to->valuestring[0] == '\0') return;  // erro de tipo já acusado
+    char p[MAX_ERROR_TEXT];
+    jc_child_path(p, sizeof p, path, "attach_to");
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(obj, "id");
+    if (cJSON_IsString(id) && strcmp(id->valuestring, to->valuestring) == 0 &&
+        cJSON_GetObjectItemCaseSensitive(obj, "grid") == NULL) {
+        jc_error(e, p, "invalid_value", "uma entidade não pode ficar presa a ela mesma");
+        return;
+    }
+    if (find_entity(s, to->valuestring) >= 0) return;
+    int n = 0;
+    for (int i = 0; i < s->entity_count; i++) names_buf[n++] = s->entities[i].id;
+    jc_unknown_reference(e, p, "entidade", to->valuestring, "use um id de $.entities", names_buf, n);
+}
+
+// Depois das entidades (o id pode estar mais abaixo na lista).
+static void check_attachments(const cJSON *root, const Scene *s, JsonErrors *e) {
+    const cJSON *prefabs = cJSON_GetObjectItemCaseSensitive(root, "prefabs");
+    const cJSON *item;
+    if (cJSON_IsObject(prefabs)) {
+        cJSON_ArrayForEach(item, prefabs) {
+            char p[MAX_ERROR_TEXT];
+            jc_child_path(p, sizeof p, "$.prefabs", item->string);
+            if (cJSON_IsObject(item)) check_attach_of(item, p, s, e);
+        }
+    }
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(root, "entities");
+    if (!cJSON_IsArray(list)) return;
+    int i = 0;
+    cJSON_ArrayForEach(item, list) {
+        char p[MAX_ERROR_TEXT];
+        jc_index_path(p, sizeof p, "$.entities", i++);
+        if (cJSON_IsObject(item)) check_attach_of(item, p, s, e);
+    }
+}
+
+// "camera": {"follow": "id", "bounds": [x_min, y_min, x_max, y_max]}.
+static void parse_camera(const cJSON *root, Scene *s, JsonErrors *e) {
+    const cJSON *c = sc_get_object(root, "camera", "$", false,
+                                   "objeto { \"follow\": \"id\", \"bounds\": [x_min, y_min, x_max, y_max] }", e);
+    if (c == NULL) return;
+    const char *path = "$.camera";
+    static const char *const keys[] = {"follow", "bounds", NULL};
+    static const JcHint hints[] = {
+        {"target", "use \"follow\": \"id\""}, {"limits", "use \"bounds\": [x_min, y_min, x_max, y_max]"},
+        {"world", "use \"bounds\": [x_min, y_min, x_max, y_max]"}, {NULL, NULL}};
+    jc_check_keys_hint(c, path, keys, hints, e);
+    s->has_camera = true;
+    if (read_name(c, "follow", path, s->camera_follow, e) && find_entity(s, s->camera_follow) < 0) {
+        int n = 0;
+        for (int i = 0; i < s->entity_count; i++) names_buf[n++] = s->entities[i].id;
+        jc_unknown_reference(e, "$.camera.follow", "entidade", s->camera_follow,
+                             "use um id de $.entities", names_buf, n);
+    }
+    if (cJSON_GetObjectItemCaseSensitive(c, "bounds") == NULL) return;
+    double b[4] = {0, 0, 0, 0};
+    if (!jc_read_numbers(c, "bounds", path, true, 4, b, NUMBER_LIMIT, b, "[x_min, y_min, x_max, y_max]", e))
+        return;
+    if (b[0] >= b[2] || b[1] >= b[3]) {
+        jc_error(e, "$.camera.bounds", "invalid_value", "esperado x_min < x_max e y_min < y_max, "
+                 "veio [%g, %g, %g, %g]", b[0], b[1], b[2], b[3]);
+        return;
+    }
+    s->has_bounds = true;
+    for (int i = 0; i < 4; i++) s->bounds[i] = (float)b[i];
+}
+
 // ---------------------------------------------------------------------------
 // Regras
 // ---------------------------------------------------------------------------
 
 static const char *const event_names[] = {"collision", "exits_window", "action_pressed",
-                                          "every_ticks", "start", "timer", "enters_state", NULL};
-#define EVENT_COUNT 7
+                                          "every_ticks", "start", "timer", "enters_state",
+                                          "action_held", NULL};
+#define EVENT_COUNT 8
 
 // Nomes de evento que costumam ser inventados -> o evento certo.
 static const JcHint event_hints[] = {
     {"key", "action_pressed"}, {"key_pressed", "action_pressed"}, {"pressed", "action_pressed"},
+    {"key_down", "action_held"}, {"held", "action_held"}, {"hold", "action_held"},
+    {"action_down", "action_held"}, {"while_pressed", "action_held"}, {"key_held", "action_held"},
     {"action", "action_pressed"}, {"input", "action_pressed"}, {"tick", "every_ticks"},
     {"every", "every_ticks"}, {"interval", "every_ticks"}, {"overlap", "collision"},
     {"hit", "collision"}, {"touch", "collision"}, {"collide", "collision"},
@@ -865,6 +1017,13 @@ typedef struct {
     int event;                 // EventKind, ou -1 se não deu para saber o evento
     bool spawned;              // já houve um "spawn" antes, nesta lista "do"
 } RuleContext;
+
+// Contexto da regra que está sendo lida, para os valores {"prop", "of"}
+// conferirem o alvo ("a" só em collision etc.). NULL fora de regras.
+static const RuleContext *value_ctx;
+
+static void parse_target_value(const cJSON *v, const char *path, const Scene *s,
+                               const RuleContext *ctx, Target *t, JsonErrors *e);
 
 static int read_tag_ref(const cJSON *v, const char *path, const Scene *s, JsonErrors *e) {
     if (!cJSON_IsString(v)) {
@@ -910,7 +1069,7 @@ static int check_event_keys(const cJSON *w, const char *path, JsonErrors *e) {
     int guess = -1;
     const cJSON *item;
     cJSON_ArrayForEach(item, w) {
-        if (strcmp(item->string, "side") == 0) continue;
+        if (strcmp(item->string, "side") == 0 || strcmp(item->string, "since_state") == 0) continue;
         bool known = false;
         for (int i = 0; event_names[i]; i++) {
             if (strcmp(item->string, event_names[i]) == 0) known = true;
@@ -923,10 +1082,10 @@ static int check_event_keys(const cJSON *w, const char *path, JsonErrors *e) {
         if (best != NULL) {
             guess = event_index(best);
             jc_error(e, p, "unknown_field", "evento desconhecido; você quis dizer \"%s\"? Eventos: %s "
-                     "(\"side\" só acompanha exits_window)", best, list);
+                     "(\"side\" só acompanha exits_window; \"since_state\", every_ticks)", best, list);
         } else {
             jc_error(e, p, "unknown_field", "evento desconhecido; eventos: %s (\"side\" só acompanha "
-                     "exits_window)", list);
+                     "exits_window; \"since_state\", every_ticks)", list);
         }
     }
     return guess;
@@ -971,6 +1130,14 @@ static bool parse_event(const cJSON *rule, const char *path, Scene *s, RuleEvent
         jc_child_path(sp, sizeof sp, p, "side");
         jc_error(e, sp, "wrong_context", "\"side\" só existe junto com \"exits_window\"");
     }
+    if (cJSON_GetObjectItemCaseSensitive(w, "since_state") != NULL) {
+        char sp[MAX_ERROR_TEXT];
+        jc_child_path(sp, sizeof sp, p, "since_state");
+        if (ev->kind != EVENT_EVERY_TICKS)
+            jc_error(e, sp, "wrong_context", "\"since_state\" só existe junto com \"every_ticks\"");
+        else
+            jc_read_bool(w, "since_state", p, false, false, &ev->since_state, e);
+    }
 
     switch (ev->kind) {
     case EVENT_COLLISION:
@@ -1008,6 +1175,9 @@ static bool parse_event(const cJSON *rule, const char *path, Scene *s, RuleEvent
     case EVENT_ACTION_PRESSED:
         ev->action = read_action_ref(w, "action_pressed", p, s, e);
         return ev->action >= 0;
+    case EVENT_ACTION_HELD:
+        ev->action = read_action_ref(w, "action_held", p, s, e);
+        return ev->action >= 0;
     case EVENT_EVERY_TICKS:
         sc_read_int(w, "every_ticks", p, true, 1, 1, 1000000, &ev->every, e);
         return true;
@@ -1036,11 +1206,108 @@ static bool parse_event(const cJSON *rule, const char *path, Scene *s, RuleEvent
 // Valores: número fixo ou objeto estruturado (ver Value em scene.h)
 // ---------------------------------------------------------------------------
 
-static const char *const value_kinds[] = {"var", "count", "random", "random_int", "choice", NULL};
-static const char *const value_keys[] = {"var", "count", "random", "random_int", "choice", "mul",
-                                         "add", NULL};
+static const char *const value_kinds[] = {"var", "count", "random", "random_int", "choice", "prop", NULL};
+static const char *const value_keys[] = {"var", "count", "random", "random_int", "choice", "prop",
+                                         "of", "mul", "add", NULL};
 #define VALUE_HINT "número ou objeto {\"var\": nome}, {\"count\": tag}, {\"random\": [min, max]}, " \
-                   "{\"random_int\": [a, b]} ou {\"choice\": [n1, n2, ...]}, com \"mul\" e \"add\" opcionais"
+                   "{\"random_int\": [a, b]}, {\"choice\": [n1, n2, ...]} ou {\"prop\": \"x\", \"of\": alvo}, " \
+                   "com \"mul\" e \"add\" opcionais"
+
+// Propriedades que {"prop"} lê (mesma ordem de PropKind).
+static const char *const prop_names[] = {"x", "y", "vx", "vy", "rotation", "on_ground", NULL};
+#define PROP_COUNT 6
+
+static const JcHint prop_hints[] = {
+    {"position", "use \"x\" ou \"y\" (um número por vez)"}, {"velocity", "use \"vx\" ou \"vy\""},
+    {"angle", "rotation"}, {"pos_x", "x"}, {"pos_y", "y"}, {"grounded", "on_ground"},
+    {NULL, NULL}};
+
+// Lê o nome de propriedade em `v` (texto) -> PropKind, ou -1 com erro.
+static int read_prop_name(const cJSON *v, const char *path, JsonErrors *e) {
+    char list[MAX_ERROR_TEXT];
+    jc_join(list, sizeof list, prop_names, PROP_COUNT);
+    if (!cJSON_IsString(v)) {
+        jc_error(e, path, "wrong_type", "esperado nome de propriedade (%s), veio %s", list, jc_type_name(v));
+        return -1;
+    }
+    for (int i = 0; prop_names[i]; i++) {
+        if (strcmp(prop_names[i], v->valuestring) == 0) return i;
+    }
+    const char *hint = jc_find_hint(prop_hints, v->valuestring);
+    const char *best = hint ? hint : jc_closest(v->valuestring, prop_names, PROP_COUNT);
+    if (best != NULL && hint != NULL && strchr(hint, ' ') != NULL)
+        jc_error(e, path, "invalid_value", "propriedade \"%s\" não existe: %s. Opções: %s",
+                 v->valuestring, hint, list);
+    else if (best != NULL)
+        jc_error(e, path, "invalid_value", "propriedade \"%s\" não existe; você quis dizer \"%s\"? "
+                 "Opções: %s", v->valuestring, best, list);
+    else
+        jc_error(e, path, "invalid_value", "propriedade \"%s\" não existe; opções: %s", v->valuestring, list);
+    return -1;
+}
+
+// "of" de {"prop"}: alvo de uma entidade só ("a", "b", "self", "spawned"
+// ou id; {"tag"} não, porque seriam várias).
+static bool read_prop_of(const cJSON *obj, const char *path, const Scene *s, Target *t, JsonErrors *e) {
+    char p[MAX_ERROR_TEXT];
+    jc_child_path(p, sizeof p, path, "of");
+    const cJSON *of = cJSON_GetObjectItemCaseSensitive(obj, "of");
+    if (of == NULL) {
+        jc_error(e, p, "missing_field", "campo obrigatório ausente; diga de qual entidade: \"of\": "
+                 "\"self\", \"a\", \"b\" ou um id");
+        return false;
+    }
+    if (cJSON_IsObject(of)) {
+        jc_error(e, p, "wrong_type", "{\"tag\"} são várias entidades; \"of\" precisa de uma só: "
+                 "\"self\", \"a\", \"b\", \"spawned\" ou um id");
+        return false;
+    }
+    if (value_ctx == NULL) {
+        jc_error(e, p, "wrong_context", "{\"prop\"} só existe dentro de regras");
+        return false;
+    }
+    int before = e->count;
+    parse_target_value(of, p, s, value_ctx, t, e);
+    return e->count == before;
+}
+
+// Texto onde vai um VALOR: explica por que não vale e mostra a forma certa.
+// Ex.: "x*2" -> {"var": "x", "mul": 2}; "jogador.y" -> {"prop": "y", "of": "jogador"}.
+static void string_value_error(const char *text, const char *path, const Scene *s, JsonErrors *e) {
+    char name[MAX_NAME], field[MAX_NAME];
+    char op = 0;
+    double num = 0;
+    int used = 0;
+    char *end;
+    double plain = strtod(text, &end);
+    if (end != text && *end == '\0') {
+        jc_error(e, path, "wrong_type", "número entre aspas; escreva %g sem aspas", plain);
+        return;
+    }
+    // "nome.campo": leitura de propriedade de entidade.
+    if (sscanf(text, " %63[A-Za-z0-9_] . %63[A-Za-z_] %n", name, field, &used) == 2 && text[used] == '\0') {
+        jc_error(e, path, "wrong_type", "não existe \"entidade.campo\" em texto; para ler uma "
+                 "propriedade use {\"prop\": \"%s\", \"of\": \"%s\"} (props: x, y, vx, vy, rotation, "
+                 "on_ground)", field, name);
+        return;
+    }
+    // "nome op número": conta simples com uma variável.
+    if (sscanf(text, " %63[A-Za-z0-9_] %c %lf %n", name, &op, &num, &used) == 3 && text[used] == '\0' &&
+        strchr("*+-/", op) != NULL) {
+        const char *key = (op == '*' || op == '/') ? "mul" : "add";
+        double k = op == '*' ? num : op == '/' ? (num != 0 ? 1 / num : 0) : op == '+' ? num : -num;
+        jc_error(e, path, "wrong_type", "não existe expressão em texto (\"%s\"); use um valor "
+                 "estruturado: {\"var\": \"%s\", \"%s\": %g} (resultado = var × mul + add)%s",
+                 text, name, key, k, scene_find_var(s, name) < 0 ? "; e declare a variável em $.vars" : "");
+        return;
+    }
+    if (scene_find_var(s, text) >= 0) {
+        jc_error(e, path, "wrong_type", "nome de variável solto; use {\"var\": \"%s\"}", text);
+        return;
+    }
+    jc_error(e, path, "wrong_type", "não existe expressão em texto; esperado " VALUE_HINT
+             ". Ex.: \"x * 2\" vira {\"var\": \"x\", \"mul\": 2}");
+}
 
 // Faixa [a, b] de random/random_int dentro de [min, max].
 static bool read_value_range(const cJSON *v, const char *key, const char *path, double min,
@@ -1084,12 +1351,18 @@ static bool parse_value(const cJSON *v, const char *path, const Scene *s, double
         out->a = d;
         return true;
     }
+    if (cJSON_IsString(v)) {
+        string_value_error(v->valuestring, path, s, e);
+        return false;
+    }
     if (!cJSON_IsObject(v)) {
         jc_error(e, path, "wrong_type", "esperado " VALUE_HINT ", veio %s", jc_type_name(v));
         return false;
     }
     static const JcHint hints[] = {
         {"expr", "não há expressões em texto; use {\"var\": nome, \"mul\": n, \"add\": n}"},
+        {"entity", "para ler uma entidade use {\"prop\": \"x\", \"of\": \"id\"}"},
+        {"target", "para ler uma entidade use {\"prop\": \"x\", \"of\": \"id\"}"},
         {"tag", "para contar entidades use {\"count\": \"tag\"}"},
         {"min", "use {\"random\": [min, max]}"}, {"max", "use {\"random\": [min, max]}"},
         {NULL, NULL}};
@@ -1100,8 +1373,13 @@ static bool parse_value(const cJSON *v, const char *path, const Scene *s, double
     }
     if (found != 1) {
         jc_error(e, path, found ? "invalid_value" : "missing_field",
-                 "use exatamente um de \"var\", \"count\", \"random\", \"random_int\" ou \"choice\"");
+                 "use exatamente um de \"var\", \"count\", \"random\", \"random_int\", \"choice\" ou \"prop\"");
         return false;
+    }
+    if (kind != 5 && cJSON_GetObjectItemCaseSensitive(v, "of") != NULL) {
+        char op[MAX_ERROR_TEXT];
+        jc_child_path(op, sizeof op, path, "of");
+        jc_error(e, op, "wrong_context", "\"of\" só acompanha \"prop\": {\"prop\": \"y\", \"of\": \"id\"}");
     }
     bool ok = true;
     char kp[MAX_ERROR_TEXT];
@@ -1125,6 +1403,11 @@ static bool parse_value(const cJSON *v, const char *path, const Scene *s, double
     case 3:
         out->kind = VALUE_RANDOM_INT;
         ok = read_value_range(v, "random_int", path, min, max, true, out, e);
+        break;
+    case 5:
+        out->kind = VALUE_PROP;
+        out->prop = read_prop_name(item, kp, e);
+        ok = read_prop_of(v, path, s, &out->of, e) && out->prop >= 0;
         break;
     default: {
         out->kind = VALUE_CHOICE;
@@ -1213,30 +1496,48 @@ static void parse_condition(const cJSON *item, const char *path, const Scene *s,
                             JsonErrors *e) {
     if (!cJSON_IsObject(item)) {
         jc_error(e, path, "wrong_type", "esperado objeto, ex.: {\"var\": \"pontos\", \"gte\": 5}, "
-                 "{\"count\": \"tijolo\", \"eq\": 0} ou {\"state\": \"jogo\"}, veio %s",
+                 "{\"count\": \"tijolo\", \"eq\": 0}, {\"state\": \"jogo\"}, {\"action_held\": \"pular\"}, "
+                 "{\"on_ground\": \"jogador\"} ou {\"prop\": \"y\", \"of\": \"jogador\", \"gt\": 400}, veio %s",
                  jc_type_name(item));
         return;
     }
-    static const char *const keys[] = {"var", "count", "state", "eq", "ne", "lt", "lte", "gt",
-                                       "gte", NULL};
+    static const char *const keys[] = {"var", "count", "state", "action_held", "on_ground", "prop",
+                                       "of", "eq", "ne", "lt", "lte", "gt", "gte", NULL};
     static const JcHint hints[] = {
         {"and", "não há operadores lógicos: todas as condições de \"if\" precisam valer; para "
                 "\"ou\", escreva duas regras"},
         {"or", "não há \"or\": escreva duas regras, uma para cada condição"},
-        {"not", "não há \"not\": use o operador oposto (eq/ne, lt/gte, gt/lte)"},
+        {"not", "não há \"not\": use o operador oposto (eq/ne, lt/gte, gt/lte); para \"no ar\", "
+                "{\"prop\": \"on_ground\", \"of\": \"id\", \"eq\": 0}"},
         {"tag", "para contar entidades use {\"count\": \"tag\", \"eq\": 0}"},
         {"value", "o valor vai no operador: {\"var\": \"x\", \"eq\": 3}"},
         {"op", "o operador é a chave: eq, ne, lt, lte, gt ou gte"},
+        {"key_down", "use {\"action_held\": \"nome\"}"}, {"held", "use {\"action_held\": \"nome\"}"},
+        {"action", "use {\"action_held\": \"nome\"} (ação segurada neste passo)"},
+        {"action_pressed", "em condição use {\"action_held\": \"nome\"}; \"apertou agora\" é o evento "
+                           "{\"action_pressed\"}"},
+        {"grounded", "use {\"on_ground\": \"id\"}"},
         {NULL, NULL}};
     jc_check_keys_hint(item, path, keys, hints, e);
-    bool has_var = cJSON_GetObjectItemCaseSensitive(item, "var") != NULL;
-    bool has_count = cJSON_GetObjectItemCaseSensitive(item, "count") != NULL;
-    bool has_state = cJSON_GetObjectItemCaseSensitive(item, "state") != NULL;
-    if (has_var + has_count + has_state != 1) {
-        jc_error(e, path, (has_var + has_count + has_state) > 0 ? "invalid_value" : "missing_field",
-                 "use exatamente um de \"var\" (variável), \"count\" (quantas entidades com a tag) "
-                 "ou \"state\" (estado atual)");
+    static const char *const kinds[] = {"var", "count", "state", "action_held", "on_ground", "prop", NULL};
+    int kind = -1, kinds_found = 0;
+    for (int i = 0; kinds[i]; i++) {
+        if (cJSON_GetObjectItemCaseSensitive(item, kinds[i]) != NULL) { kind = i; kinds_found++; }
+    }
+    if (kinds_found != 1) {
+        jc_error(e, path, kinds_found > 0 ? "invalid_value" : "missing_field",
+                 "use exatamente um de \"var\" (variável), \"count\" (quantas entidades com a tag), "
+                 "\"state\" (estado atual), \"action_held\" (ação segurada), \"on_ground\" (entidade "
+                 "no chão) ou \"prop\" (propriedade de entidade)");
         return;
+    }
+    char kp[MAX_ERROR_TEXT];
+    jc_child_path(kp, sizeof kp, path, kinds[kind]);
+    const cJSON *kv = cJSON_GetObjectItemCaseSensitive(item, kinds[kind]);
+    if (kind != 5 && cJSON_GetObjectItemCaseSensitive(item, "of") != NULL) {
+        char op[MAX_ERROR_TEXT];
+        jc_child_path(op, sizeof op, path, "of");
+        jc_error(e, op, "wrong_context", "\"of\" só acompanha \"prop\": {\"prop\": \"y\", \"of\": \"id\", \"gt\": 0}");
     }
     int found = 0;
     for (int i = 0; op_names[i]; i++) {
@@ -1248,23 +1549,40 @@ static void parse_condition(const cJSON *item, const char *path, const Scene *s,
         jc_child_path(vp, sizeof vp, path, op_names[i]);
         parse_value(v, vp, s, -VAR_LIMIT, VAR_LIMIT, &c->value, e);
     }
-    if (has_state) {
-        char sp[MAX_ERROR_TEXT];
-        jc_child_path(sp, sizeof sp, path, "state");
-        c->kind = COND_STATE;
-        c->ref = read_state_value(cJSON_GetObjectItemCaseSensitive(item, "state"), sp, s, e);
-        if (found) jc_error(e, path, "invalid_value", "{\"state\": nome} não leva operador; vale "
-                            "quando o estado atual é esse");
+    // Condições sem operador: valem ou não valem.
+    if (kind == 2 || kind == 3 || kind == 4) {
+        if (kind == 2) {
+            c->kind = COND_STATE;
+            c->ref = read_state_value(kv, kp, s, e);
+        } else if (kind == 3) {
+            c->kind = COND_ACTION_HELD;
+            c->ref = read_action_ref(item, "action_held", path, s, e);
+        } else {
+            c->kind = COND_ON_GROUND;
+            if (cJSON_IsObject(kv)) {
+                jc_error(e, kp, "wrong_type", "{\"tag\"} são várias entidades; use \"self\", \"a\", "
+                         "\"b\" ou um id");
+            } else if (value_ctx != NULL) {
+                parse_target_value(kv, kp, s, value_ctx, &c->target, e);
+            }
+        }
+        if (found) jc_error(e, path, "invalid_value", "{\"%s\": ...} não leva operador; vale quando %s",
+                            kinds[kind], kind == 2 ? "o estado atual é esse"
+                            : kind == 3 ? "a ação está apertada neste passo"
+                            : "a entidade está apoiada num sólido (para o contrário: "
+                              "{\"prop\": \"on_ground\", \"of\": \"id\", \"eq\": 0})");
         return;
     }
-    if (has_var) {
+    if (kind == 0) {
         c->kind = COND_VAR;
         c->ref = read_var_ref(item, "var", path, s, e);
-    } else {
-        char tp[MAX_ERROR_TEXT];
-        jc_child_path(tp, sizeof tp, path, "count");
+    } else if (kind == 1) {
         c->kind = COND_COUNT;
-        c->ref = read_tag_ref(cJSON_GetObjectItemCaseSensitive(item, "count"), tp, s, e);
+        c->ref = read_tag_ref(kv, kp, s, e);
+    } else {
+        c->kind = COND_PROP;
+        c->prop = read_prop_name(kv, kp, e);
+        read_prop_of(item, path, s, &c->target, e);
     }
     if (found != 1) {
         jc_error(e, path, found ? "invalid_value" : "missing_field",
@@ -1357,7 +1675,7 @@ static void parse_target(const cJSON *obj, const char *key, const char *path, co
 static const char *const do_names[] = {"add_var", "set_var", "destroy", "spawn", "set_position",
                                        "set_velocity", "reflect", "random_velocity", "restart",
                                        "move", "add_velocity", "start_timer", "set_state", "hide",
-                                       "show", NULL};
+                                       "show", "rotate", "set_rotation", "add_velocity_forward", NULL};
 
 // Ações que costumam ser inventadas -> a ação certa.
 static const JcHint do_hints[] = {
@@ -1366,20 +1684,86 @@ static const JcHint do_hints[] = {
     {"after", "use start_timer e uma regra com o evento {\"timer\": nome}"},
     {"timer", "use start_timer {\"target\", \"timer\", \"ticks\"}"},
     {"lifetime", "use \"lifetime\" no prefab ou no spawn"},
-    {"follow", "não há \"follow\"; para uma cauda, faça spawn \"at\" a cabeça com \"lifetime\""},
+    {"follow", "não há ação \"follow\"; para ficar presa a outra entidade use o campo \"attach_to\" "
+               "na entidade; para a câmera, \"camera\": {\"follow\": \"id\"} na raiz"},
+    {"camera_follow", "a câmera fica na raiz da cena: \"camera\": {\"follow\": \"id\", \"bounds\": "
+                      "[x_min, y_min, x_max, y_max]}"},
+    {"camera", "a câmera fica na raiz da cena: \"camera\": {\"follow\": \"id\"}"},
+    {"turn", "use rotate {\"target\", \"by\": graus}"}, {"spin", "use rotate {\"target\", \"by\": graus}"},
+    {"add_rotation", "use rotate {\"target\", \"by\": graus}"},
+    {"thrust", "use add_velocity_forward {\"target\", \"speed\": n}"},
+    {"accelerate", "use add_velocity_forward {\"target\", \"speed\": n}"},
+    {"move_forward", "use add_velocity_forward {\"target\", \"speed\": n}"},
+    {"jump", "use set_velocity {\"target\", \"y\": -500} com a condição {\"on_ground\": \"id\"}"},
+    {"set_velocity_x", "use set_velocity {\"target\", \"x\": VALOR}"},
+    {"set_velocity_y", "use set_velocity {\"target\", \"y\": VALOR}"},
+    {"gravity", "use \"body\": {\"gravity\": 900} na entidade"},
     {"visible", "use as ações hide e show"}, {"set_visible", "use as ações hide e show"},
     {"teleport", "use set_position"}, {"move_to", "use set_position"},
     {"move_by", "use move {\"target\", \"by\": [dx, dy]}"}, {"translate", "use move"},
     {"state", "use set_state"}, {"change_state", "use set_state"}, {"goto", "use set_state"},
     {"create", "use spawn"}, {"instantiate", "use spawn"}, {"remove", "use destroy"},
     {"kill", "use destroy"}, {"delete", "use destroy"}, {"bounce", "use reflect"},
-    {"if", "condições vão em \"if\" da regra, não dentro de \"do\""},
+    {"if", "não há if/then dentro de \"do\": escreva outra regra com o mesmo \"when\", as condições "
+           "em \"if\" e as ações em \"do\""},
+    {"then", "não há if/then dentro de \"do\": escreva outra regra com o mesmo \"when\", as condições "
+             "em \"if\" e as ações em \"do\""},
     {NULL, NULL}};
+
+// "free_cell": {"grid": [cols, rows], "cell": 20, "avoid_tag": "cauda" ou
+// ["cauda", "cabeca"], "origin": [x, y]} — casa livre sorteada (world.c).
+static void parse_free_cell(const cJSON *v, const char *path, const Scene *s, RuleAction *a,
+                            JsonErrors *e) {
+    const cJSON *fc = sc_get_object(v, "free_cell", path, false, "objeto { \"grid\": [colunas, linhas], "
+                                    "\"cell\": tamanho, \"avoid_tag\": tag ou [tags] }", e);
+    if (fc == NULL) return;
+    char p[MAX_ERROR_TEXT];
+    jc_child_path(p, sizeof p, path, "free_cell");
+    static const char *const keys[] = {"grid", "cell", "avoid_tag", "origin", NULL};
+    jc_check_keys(fc, p, keys, e);
+    FreeCell *f = &a->free_cell;
+    a->has_free_cell = true;
+    double g[2] = {1, 1};
+    if (jc_read_numbers(fc, "grid", p, true, 2, g, MAX_FREE_GRID, g, "[colunas, linhas]", e)) {
+        char gp[MAX_ERROR_TEXT];
+        jc_child_path(gp, sizeof gp, p, "grid");
+        if (g[0] != floor(g[0]) || g[1] != floor(g[1]))
+            jc_error(e, gp, "not_integer", "colunas e linhas são inteiros");
+        else if (g[0] < 1 || g[1] < 1)
+            jc_error(e, gp, "out_of_range", "colunas e linhas de 1 a %d", MAX_FREE_GRID);
+    }
+    f->cols = (int)g[0];
+    f->rows = (int)g[1];
+    sc_read_float(fc, "cell", p, true, 1, 1, 10000, &f->cell, e);
+    sc_read_pair(fc, "origin", p, false, "[x, y]", &f->origin_x, &f->origin_y, e);
+    // avoid_tag: uma tag ou lista de tags. Ausente = qualquer casa serve.
+    const cJSON *avoid = cJSON_GetObjectItemCaseSensitive(fc, "avoid_tag");
+    if (avoid == NULL) return;
+    char ap[MAX_ERROR_TEXT];
+    jc_child_path(ap, sizeof ap, p, "avoid_tag");
+    if (cJSON_IsString(avoid)) {
+        int t = read_tag_ref(avoid, ap, s, e);
+        if (t >= 0) f->avoid = 1u << t;
+        return;
+    }
+    if (!cJSON_IsArray(avoid) || cJSON_GetArraySize(avoid) == 0) {
+        jc_error(e, ap, "wrong_type", "esperado tag ou array não vazio de tags, veio %s", jc_type_name(avoid));
+        return;
+    }
+    int i = 0;
+    const cJSON *item;
+    cJSON_ArrayForEach(item, avoid) {
+        char ip[MAX_ERROR_TEXT];
+        jc_index_path(ip, sizeof ip, ap, i++);
+        int t = read_tag_ref(item, ip, s, e);
+        if (t >= 0) f->avoid |= 1u << t;
+    }
+}
 
 static void parse_spawn(const cJSON *v, const char *p, const Scene *s, const RuleContext *ctx,
                         RuleAction *a, JsonErrors *e) {
-    static const char *const keys[] = {"prefab", "at", "position", "offset", "random_offset",
-                                       "velocity", "lifetime", NULL};
+    static const char *const keys[] = {"prefab", "at", "position", "free_cell", "offset", "random_offset",
+                                       "velocity", "lifetime", "forward_speed", "forward_offset", NULL};
     jc_check_keys(v, p, keys, e);
     char name[MAX_NAME];
     if (read_name(v, "prefab", p, name, e)) {
@@ -1392,13 +1776,27 @@ static void parse_spawn(const cJSON *v, const char *p, const Scene *s, const Rul
     }
     bool has_at = cJSON_GetObjectItemCaseSensitive(v, "at") != NULL;
     bool has_pos = cJSON_GetObjectItemCaseSensitive(v, "position") != NULL;
-    if (has_at == has_pos) {
-        jc_error(e, p, has_at ? "invalid_value" : "missing_field",
-                 "use exatamente um de \"at\" (alvo) ou \"position\": [x, y]");
+    bool has_cell = cJSON_GetObjectItemCaseSensitive(v, "free_cell") != NULL;
+    if (has_at + has_pos + has_cell != 1) {
+        jc_error(e, p, has_at + has_pos + has_cell ? "invalid_value" : "missing_field",
+                 "use exatamente um de \"at\" (alvo), \"position\": [x, y] ou \"free_cell\"");
     }
     a->has_at = has_at;
     if (has_at) parse_target(v, "at", p, s, ctx, &a->target, e);
     read_value_pair(v, "position", p, s, false, "[x, y]", a->pos, e);
+    parse_free_cell(v, p, s, a, e);
+    // Direção da rotação do "at": velocidade e deslocamento "para a frente".
+    a->has_forward_speed = cJSON_GetObjectItemCaseSensitive(v, "forward_speed") != NULL;
+    a->has_forward_offset = cJSON_GetObjectItemCaseSensitive(v, "forward_offset") != NULL;
+    read_value(v, "forward_speed", p, s, false, 0, -NUMBER_LIMIT, NUMBER_LIMIT, &a->forward_speed, e);
+    read_value(v, "forward_offset", p, s, false, 0, -NUMBER_LIMIT, NUMBER_LIMIT, &a->forward_offset, e);
+    if ((a->has_forward_speed || a->has_forward_offset) && !has_at) {
+        jc_error(e, p, "wrong_context", "\"forward_speed\" e \"forward_offset\" usam a rotação do "
+                 "\"at\"; use \"at\": alvo");
+    }
+    if (a->has_forward_speed && cJSON_GetObjectItemCaseSensitive(v, "velocity") != NULL) {
+        jc_error(e, p, "invalid_value", "use \"velocity\" ou \"forward_speed\", não os dois");
+    }
     read_value_pair(v, "offset", p, s, false, "[dx, dy]", a->offset, e);
     a->has_velocity = cJSON_GetObjectItemCaseSensitive(v, "velocity") != NULL;
     read_value_pair(v, "velocity", p, s, false, "[vx, vy]", a->vel, e);
@@ -1447,6 +1845,19 @@ static void parse_reflect(const cJSON *v, const char *p, const Scene *s, const R
 
 static void parse_rule_action(const cJSON *item, const char *path, Scene *s, RuleContext *ctx,
                               RuleAction *a, JsonErrors *e) {
+    // {"if": ..., "then": [...]} dentro de "do": erro comum, com explicação própria
+    // (senão viraria só "objeto com outro número de chaves").
+    const char *nested = cJSON_GetObjectItemCaseSensitive(item, "if") != NULL     ? "if"
+                         : cJSON_GetObjectItemCaseSensitive(item, "then") != NULL ? "then" : NULL;
+    if (cJSON_IsObject(item) && nested != NULL) {
+        char np[MAX_ERROR_TEXT];
+        jc_child_path(np, sizeof np, path, nested);
+        jc_error(e, np, "unknown_field", "não há if/then dentro de \"do\": escreva outra regra com o "
+                 "mesmo \"when\", as condições em \"if\" e estas ações em \"do\". Ex.: {\"when\": "
+                 "{\"collision\": [\"jogador\", \"inimigo\"]}, \"if\": [{\"var\": \"x\", \"eq\": 1}], "
+                 "\"do\": [{\"destroy\": \"b\"}]}");
+        return;
+    }
     const cJSON *v = NULL;
     int kind = single_key(item, path, "ação", do_names, do_hints, &v, e);
     if (kind < 0) return;
@@ -1489,15 +1900,45 @@ static void parse_rule_action(const cJSON *item, const char *path, Scene *s, Rul
         ctx->spawned = true;  // daqui em diante "spawned" é esta entidade
         break;
     case DO_SET_POSITION:
+        if (cJSON_GetObjectItemCaseSensitive(v, "free_cell") != NULL) {
+            // Posição numa casa livre de grade, no lugar de "position".
+            static const char *const keys[] = {"target", "position", "free_cell", NULL};
+            jc_check_keys(v, p, keys, e);
+            parse_target(v, "target", p, s, ctx, &a->target, e);
+            parse_free_cell(v, p, s, a, e);
+            if (cJSON_GetObjectItemCaseSensitive(v, "position") != NULL)
+                jc_error(e, p, "invalid_value", "use \"position\" ou \"free_cell\", não os dois");
+            break;
+        }
+        /* fall through */
     case DO_SET_VELOCITY:
     case DO_MOVE:
     case DO_ADD_VELOCITY: {
+        bool per_axis = (a->kind == DO_SET_VELOCITY || a->kind == DO_ADD_VELOCITY) &&
+                        (cJSON_GetObjectItemCaseSensitive(v, "x") != NULL ||
+                         cJSON_GetObjectItemCaseSensitive(v, "y") != NULL);
+        if (per_axis) {
+            // Um eixo só: {"target", "x": VALOR} e/ou {"y": VALOR}; o outro não muda.
+            static const char *const keys[] = {"target", "x", "y", NULL};
+            jc_check_keys(v, p, keys, e);
+            parse_target(v, "target", p, s, ctx, &a->target, e);
+            static const char *const axes[] = {"x", "y"};
+            for (int i = 0; i < 2; i++) {
+                a->axis_on[i] = cJSON_GetObjectItemCaseSensitive(v, axes[i]) != NULL;
+                read_value(v, axes[i], p, s, false, 0, -NUMBER_LIMIT, NUMBER_LIMIT, &a->pos[i], e);
+            }
+            const char *pair = a->kind == DO_SET_VELOCITY ? "velocity" : "by";
+            if (cJSON_GetObjectItemCaseSensitive(v, pair) != NULL)
+                jc_error(e, p, "invalid_value", "use \"%s\": [x, y] ou \"x\"/\"y\" separados, não os dois", pair);
+            break;
+        }
+        a->axis_on[0] = a->axis_on[1] = true;
         // Mesmo formato: alvo + par de valores, com o nome do par mudando.
         const char *field = a->kind == DO_SET_POSITION ? "position"
                             : a->kind == DO_SET_VELOCITY ? "velocity" : "by";
         const char *shape = a->kind == DO_SET_POSITION ? "[x, y]"
                             : a->kind == DO_SET_VELOCITY ? "[vx, vy]" : "[dx, dy]";
-        const char *keys[] = {"target", field, NULL};
+        const char *keys[] = {"target", field, a->kind == DO_SET_POSITION ? "free_cell" : NULL, NULL};
         jc_check_keys(v, p, keys, e);
         parse_target(v, "target", p, s, ctx, &a->target, e);
         read_value_pair(v, field, p, s, true, shape, a->pos, e);
@@ -1512,6 +1953,25 @@ static void parse_rule_action(const cJSON *item, const char *path, Scene *s, Rul
         parse_target(v, "target", p, s, ctx, &a->target, e);
         read_range(v, "x", p, true, a->range_x, e);
         read_range(v, "y", p, true, a->range_y, e);
+        break;
+    }
+    case DO_ROTATE:
+    case DO_SET_ROTATION: {
+        // rotate: soma "by" graus; set_rotation: muda para "angle" graus.
+        const char *field = a->kind == DO_ROTATE ? "by" : "angle";
+        const char *keys[] = {"target", field, NULL};
+        jc_check_keys(v, p, keys, e);
+        parse_target(v, "target", p, s, ctx, &a->target, e);
+        read_value(v, field, p, s, true, 0, -360000, 360000, &a->value, e);
+        break;
+    }
+    case DO_ADD_VELOCITY_FORWARD: {
+        static const char *const keys[] = {"target", "speed", "max_speed", NULL};
+        jc_check_keys(v, p, keys, e);
+        parse_target(v, "target", p, s, ctx, &a->target, e);
+        read_value(v, "speed", p, s, true, 0, -NUMBER_LIMIT, NUMBER_LIMIT, &a->forward_speed, e);
+        a->has_max_speed = cJSON_GetObjectItemCaseSensitive(v, "max_speed") != NULL;
+        read_value(v, "max_speed", p, s, false, 0, 0, NUMBER_LIMIT, &a->max_speed, e);
         break;
     }
     case DO_START_TIMER: {
@@ -1555,6 +2015,7 @@ static void parse_rule(const cJSON *item, const char *path, Scene *s, Rule *r, J
     // com ele; se não, fica "desconhecido" (-1) e esses alvos não são
     // acusados, para não gerar erros que são só consequência.
     RuleContext ctx = {-1, false};
+    value_ctx = &ctx;  // valores {"prop"} desta regra conferem o alvo com ela
     if (!parse_event(item, path, s, &r->when, &ctx.event, e)) r->when.kind = (EventKind)-1;
     r->active_in = read_active_in(item, path, s, e);
 
@@ -1595,6 +2056,7 @@ static void parse_rule(const cJSON *item, const char *path, Scene *s, Rule *r, J
             parse_rule_action(a, ap, s, &ctx, ra, e);
         }
     }
+    value_ctx = NULL;
 }
 
 // Antes das regras: registra os nomes de timer usados em start_timer, para
@@ -1649,5 +2111,7 @@ void sc_parse_v2(const cJSON *root, Scene *s, JsonErrors *e) {
     parse_states(root, s, e);
     parse_prefabs(root, s, e);
     parse_entities(root, s, e);
+    check_attachments(root, s, e);
+    parse_camera(root, s, e);
     parse_rules(root, s, e);
 }
