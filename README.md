@@ -37,17 +37,23 @@ Setas ou WASD movem a nave azul. Esc fecha.
 
 ```sh
 ./engine cena.json --check                                   # só valida, sem janela
+./engine - --check < cena.json                               # cena pela entrada padrão
 ./engine cena.json --frames 120 --dump-state -               # roda 120 passos SEM TELA e imprime o estado
 ./engine cena.json --frames 120 --inputs jogada.json --dump-state estado.json  # com entradas gravadas
 ./engine cena.json --frames 120 --screenshot quadro.png      # abre janela e salva o último quadro
 ```
 
 - Toda resposta da engine é JSON em stdout: `{"ok":true,...}` ou
-  `{"ok":false,"errors":[{"path":"$.entities[0].positon","message":"... você quis dizer \"position\"? ..."}]}`.
+  `{"ok":false,"errors":[{"path":"$.entities[0].positon","code":"unknown_field","message":"... você quis dizer \"position\"? ..."}]}`.
+  O `code` é fixo (lista em [docs/formato-cena.md](docs/formato-cena.md#códigos-de-erro));
+  a `message` explica em português.
+- Código de saída: 0 = ok, 1 = erro na cena/entradas/arquivos, 2 = erro de uso
+  (opção repetida, `--frames` inválido etc.).
 - Com `--frames`, cada quadro avança exatamente um passo, sem depender do
   relógio. Sem `--screenshot` nem abre janela, então roda em milissegundos.
-- `--inputs` lê um arquivo de entradas gravadas (formato em `src/replay.h`),
-  para "jogar" sempre igual e conferir o resultado.
+- `--inputs` lê um arquivo de entradas gravadas (formato em
+  [docs/formato-cena.md](docs/formato-cena.md#entradas-gravadas---inputs)), para
+  "jogar" sempre igual e conferir o resultado. Ele passa pelo mesmo validador da cena.
 - A build desliga a fusão de operações de ponto flutuante (`-ffp-contract=off`)
   para o resultado sair igual em x86, ARM e WebAssembly.
 
@@ -57,9 +63,18 @@ Setas ou WASD movem a nave azul. Esc fecha.
 ctest --test-dir build
 ```
 
-Cada arquivo em `tests/invalid/` é uma cena errada de propósito; o `.expect`
-ao lado diz qual erro a engine tem que apontar. `tests/replay/` confere o
-replay e o determinismo do movimento.
+Cada teste roda a engine pelo script `tests/run_test.cmake` (`cmake -P`, igual
+em qualquer sistema), que confere o código de saída **e** a saída.
+
+- `tests/invalid/`: cenas erradas de propósito; o `.expect` ao lado tem uma
+  expressão regular por linha (caminho, `code`, trecho da mensagem), e todas
+  têm que aparecer na resposta.
+- `tests/invalid_replay/`: o mesmo para arquivos de entradas.
+- `tests/replay/` e `tests/golden/`: roda o exemplo com entradas gravadas e
+  compara o estado final byte a byte com o arquivo guardado; outro teste roda
+  duas vezes e exige saídas idênticas (determinismo).
+- Linha de comando: `--frames` inválido, opção repetida, cena pela entrada
+  padrão, falha ao gravar o `--dump-state`.
 
 ### Navegador (WebAssembly)
 
@@ -79,9 +94,10 @@ empacotadas no `engine.data`.
 | arquivo | o que faz |
 |---------|-----------|
 | `src/main.c` | argumentos, janela, loop de tempo fixo, entrada, atualização e desenho |
-| `src/scene.h`, `src/scene.c` | estruturas da cena, leitura e validação do JSON |
+| `src/json_check.h`, `src/json_check.c` | validação comum de JSON: leitura do arquivo, chaves, tipos, faixas, erros com `code` |
+| `src/scene.h`, `src/scene.c` | estruturas da cena e validação dos campos dela |
 | `src/replay.h`, `src/replay.c` | entradas gravadas tick a tick |
-| `tests/` | cenas inválidas com o erro esperado, e replays |
+| `tests/` | script de teste, cenas e replays inválidos com o erro esperado, estado de referência |
 | `scenes/` | cenas de exemplo |
 | `assets/` | imagens |
 | `third_party/cjson/` | leitor de JSON ([cJSON](https://github.com/DaveGamble/cJSON), licença MIT) |
