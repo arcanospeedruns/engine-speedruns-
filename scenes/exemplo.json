@@ -1,0 +1,32 @@
+{
+  "format": "engine-scene",
+  "version": 1,
+  "tick_rate": 60,
+  "window": {
+    "width": 800,
+    "height": 450,
+    "title": "engine - exemplo",
+    "background": [18, 20, 36]
+  },
+  "sprites": {
+    "nave": "../assets/nave.png"
+  },
+  "entities": [
+    {
+      "id": "jogador",
+      "sprite": "nave",
+      "position": [400, 300],
+      "scale": 4,
+      "input": { "speed": 240 }
+    },
+    {
+      "id": "inimigo",
+      "sprite": "nave",
+      "position": [100, 90],
+      "velocity": [60, 0],
+      "scale": 3,
+      "rotation": 180,
+      "tint": [255, 120, 120]
+    }
+  ]
+}
