@@ -16,12 +16,17 @@ sugestão do nome mais parecido.
 Escrita em C com [raylib](https://www.raylib.com/). Gera executável nativo
 (Windows, Mac, Linux) e também roda no navegador via WebAssembly.
 
-## Estado atual (passo 2)
+## Estado atual (passo 3)
 
 - Loop principal com tempo fixo (`tick_rate` passos por segundo).
 - Formato de cena versão 2: ações nomeadas (teclas), variáveis, prefabs,
   componentes (forma, sprite, texto com `{variável}`, caixa de colisão, tags,
-  camada), comportamentos e regras. Sorteio determinístico com `seed`.
+  camada, `lifetime`, timers, visibilidade), comportamentos e regras.
+  Sorteio determinístico com `seed`.
+- Estados de jogo (`menu`, `jogo`, `fim`...) com `active_in` em regras,
+  entidades e comportamentos; grade de entidades (`grid`); alvos por tag e
+  `spawned`; números vindos de variáveis, contagens e sorteios, sempre como
+  objetos estruturados (`{"var": "x", "mul": 2}`), nunca como texto.
 - Cenas da versão 1 continuam funcionando (convertidas na leitura).
 - Modo sem tela (headless), replay de entradas e estado final em JSON.
 - Formato completo, compacto para colar no prompt de uma IA:
@@ -41,11 +46,15 @@ cmake --build build
 cd build
 ./engine scenes/pong.json           # no Windows: Release\engine.exe scenes\pong.json
 ./engine scenes/nave.json
+./engine scenes/snake.json
+./engine scenes/breakout.json
 ./engine scenes/exemplo.json        # cena da versão 1
 ```
 
 - `pong.json`: W/S e setas movem as raquetes; R reinicia.
 - `nave.json`: setas (ou A/D) movem, espaço atira.
+- `snake.json`: setas (ou WASD) viram a cobra; R reinicia depois do fim.
+- `breakout.json`: espaço começa, setas (ou A/D) movem a raquete; R reinicia no fim.
 - `exemplo.json`: setas ou WASD movem a nave azul.
 
 Esc fecha.
@@ -60,7 +69,9 @@ Esc fecha.
 ./engine cena.json --frames 120 --screenshot quadro.png      # abre janela e salva o último quadro
 ```
 
-- Toda resposta da engine é JSON em stdout: `{"ok":true,...}` ou
+- Toda resposta da engine é JSON em stdout (inclusive `--frames` com
+  `--screenshot`: `{"ok":true,"file":...,"ticks":120,"screenshot":"quadro.png"}`;
+  com `--dump-state -` a resposta é o próprio estado): `{"ok":true,...}` ou
   `{"ok":false,"errors":[{"path":"$.entities[0].positon","code":"unknown_field","message":"... você quis dizer \"position\"? ..."}]}`.
   O `code` é fixo (lista em [docs/formato-cena.md](docs/formato-cena.md#códigos-de-erro));
   a `message` explica em português.
@@ -86,10 +97,14 @@ em qualquer sistema), que confere o código de saída **e** a saída.
 - `tests/invalid/` (v1) e `tests/invalid_v2/` (o pong com um erro de
   propósito): o `.expect` ao lado tem uma expressão regular por linha
   (caminho, `code`, trecho da mensagem), e todas têm que aparecer na resposta.
+- `tests/invalid_recursos/`: o mesmo, com o `snake.json` e um erro de
+  propósito nos recursos de estados, timers, valores, alvos e grade.
 - `tests/invalid_replay/` e `tests/invalid_replay_v2/`: o mesmo para arquivos de entradas.
 - `tests/replay/` e `tests/golden/`: roda as cenas com entradas gravadas e
   confere o placar e as entidades no estado final (ex.: ninguém mexe no pong e
-  a esquerda pontua até o passo 120), ou compara byte a byte com o arquivo
+  a esquerda pontua até o passo 120; a cobra come e cresce; bate em si mesma
+  e vai para o estado `fim`; uma jogada gravada zera os tijolos do breakout
+  e vence), ou compara byte a byte com o arquivo
   guardado; outros testes rodam duas vezes e exigem saídas idênticas (determinismo).
 - `tests/scenes/`: cenas auxiliares (ex.: limite de entidades vivas).
 - Linha de comando: `--frames` inválido, opção repetida, cena pela entrada
