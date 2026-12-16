@@ -640,6 +640,19 @@ static int read_tag_ref(const cJSON *v, const char *path, const Scene *s, JsonEr
     return t;
 }
 
+// true se alguma entidade ou prefab com a tag `tag` tem caixa de colisão.
+static bool tag_has_collider(const Scene *s, int tag) {
+    for (int i = 0; i < s->entity_count; i++) {
+        const Entity *e = &s->entities[i];
+        if (((e->tags >> tag) & 1u) && e->has_collider) return true;
+    }
+    for (int i = 0; i < s->prefab_count; i++) {
+        const Entity *e = &s->prefabs[i].entity;
+        if (((e->tags >> tag) & 1u) && e->has_collider) return true;
+    }
+    return false;
+}
+
 // "when": { "collision": ["a", "b"] } etc. Devolve false se inválido.
 static bool parse_event(const cJSON *rule, const char *path, const Scene *s, RuleEvent *ev,
                         JsonErrors *e) {
@@ -686,6 +699,11 @@ static bool parse_event(const cJSON *rule, const char *path, const Scene *s, Rul
             jc_index_path(ip, sizeof ip, kp, i);
             int t = read_tag_ref(cJSON_GetArrayItem(v, i), ip, s, e);
             if (i == 0) ev->tag_a = t; else ev->tag_b = t;
+            // Sem "collider" a colisão nunca aconteceria, em silêncio.
+            if (t >= 0 && !tag_has_collider(s, t)) {
+                jc_error(e, ip, "missing_collider", "nenhuma entidade ou prefab com a tag \"%s\" "
+                         "tem \"collider\"; sem ele esta colisão nunca acontece", s->tags[t]);
+            }
         }
         return ev->tag_a >= 0 && ev->tag_b >= 0;
     case EVENT_EXITS_WINDOW:

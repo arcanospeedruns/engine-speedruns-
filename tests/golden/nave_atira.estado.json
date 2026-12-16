@@ -1,0 +1,22 @@
+{"format":"engine-state","version":2,"tick":300,"time":5,"scene_tick":300,"vars":{"pontos":1,"vidas":3},"entities":[
+  {"id":"nave","position":[240,600],"velocity":[0,0],"layer":1,"tags":["nave"],"shape":{"rect":[32,20],"color":[80,200,255,255]},"collider":{"box":[32,20]},"behaviors":["axis_move"]},
+  {"id":"placar","position":[240,24],"velocity":[0,0],"layer":2,"tags":[],"text":{"value":"pontos 1   vidas 3","size":20,"color":[220,220,240,255]}},
+  {"id":"inimigo#8","prefab":"inimigo","position":[341.457245,450],"velocity":[0,90],"layer":0,"tags":["inimigo"],"shape":{"rect":[28,20],"color":[230,70,90,255]},"collider":{"box":[28,20]}},
+  {"id":"inimigo#16","prefab":"inimigo","position":[147.012482,390],"velocity":[0,90],"layer":0,"tags":["inimigo"],"shape":{"rect":[28,20],"color":[230,70,90,255]},"collider":{"box":[28,20]}},
+  {"id":"inimigo#23","prefab":"inimigo","position":[45.9726715,330],"velocity":[0,90],"layer":0,"tags":["inimigo"],"shape":{"rect":[28,20],"color":[230,70,90,255]},"collider":{"box":[28,20]}},
+  {"id":"inimigo#31","prefab":"inimigo","position":[121.730179,270],"velocity":[0,90],"layer":0,"tags":["inimigo"],"shape":{"rect":[28,20],"color":[230,70,90,255]},"collider":{"box":[28,20]}},
+  {"id":"inimigo#39","prefab":"inimigo","position":[172.771027,210],"velocity":[0,90],"layer":0,"tags":["inimigo"],"shape":{"rect":[28,20],"color":[230,70,90,255]},"collider":{"box":[28,20]}},
+  {"id":"tiro#44","prefab":"tiro","position":[240,14],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"tiro#45","prefab":"tiro","position":[240,62],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"inimigo#46","prefab":"inimigo","position":[116.058769,150],"velocity":[0,90],"layer":0,"tags":["inimigo"],"shape":{"rect":[28,20],"color":[230,70,90,255]},"collider":{"box":[28,20]}},
+  {"id":"tiro#47","prefab":"tiro","position":[240,110],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"tiro#48","prefab":"tiro","position":[240,158],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"tiro#49","prefab":"tiro","position":[240,206],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"tiro#50","prefab":"tiro","position":[240,254],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"tiro#51","prefab":"tiro","position":[240,302],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"tiro#52","prefab":"tiro","position":[240,350],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"tiro#53","prefab":"tiro","position":[240,398],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"tiro#55","prefab":"tiro","position":[240,446],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"tiro#56","prefab":"tiro","position":[240,494],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]},
+  {"id":"tiro#57","prefab":"tiro","position":[240,542],"velocity":[0,-480],"layer":0,"tags":["tiro"],"shape":{"rect":[4,12],"color":[255,230,90,255]},"collider":{"box":[4,12]},"behaviors":["destroy_offscreen"]}
+],"runtime_errors":[]}

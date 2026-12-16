@@ -176,6 +176,12 @@ const char *jc_closest(const char *word, const char *const *names, int n) {
 void jc_join(char *out, size_t size, const char *const *names, int n) {
     out[0] = '\0';
     for (int i = 0; i < n; i++) {
+        // Se não cabe o próximo nome (mais ", ..."), termina com "..." em
+        // vez de cortar um nome no meio.
+        if (strlen(out) + strlen(names[i]) + 7 >= size) {
+            strncat(out, ", ...", size - strlen(out) - 1);
+            return;
+        }
         strncat(out, i ? ", " : "", size - strlen(out) - 1);
         strncat(out, names[i], size - strlen(out) - 1);
     }

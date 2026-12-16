@@ -85,6 +85,8 @@ if(NOT EMSCRIPTEN)
     enable_testing()
     set(T ${CMAKE_SOURCE_DIR}/tests)
     set(EXEMPLO ${CMAKE_SOURCE_DIR}/scenes/exemplo.json)
+    set(PONG ${CMAKE_SOURCE_DIR}/scenes/pong.json)
+    set(NAVE ${CMAKE_SOURCE_DIR}/scenes/nave.json)
 
     # engine_test(nome ARGS a b c [EXPECT_RC n] [EXPECT_FILE f] [EXPECT_REGEX r]
     #             [GOLDEN f] [STDIN f] [WORKDIR d] [TWICE])
@@ -123,6 +125,22 @@ if(NOT EMSCRIPTEN)
                     EXPECT_RC 1 EXPECT_FILE ${T}/invalid_replay/${name}.expect)
     endforeach()
 
+    # Versão 2: mesmo esquema, cada cena é o pong com um erro de propósito.
+    file(GLOB INVALID_V2 ${T}/invalid_v2/*.json)
+    foreach(file ${INVALID_V2})
+        get_filename_component(name ${file} NAME_WE)
+        engine_test(invalido_v2_${name} ARGS ${file} --check
+                    EXPECT_RC 1 EXPECT_FILE ${T}/invalid_v2/${name}.expect)
+    endforeach()
+
+    # Replays errados para o pong: os nomes de ação vêm de $.actions da cena.
+    file(GLOB INVALID_REPLAYS_V2 ${T}/invalid_replay_v2/*.json)
+    foreach(file ${INVALID_REPLAYS_V2})
+        get_filename_component(name ${file} NAME_WE)
+        engine_test(replay_invalido_v2_${name} ARGS ${PONG} --check --inputs ${file}
+                    EXPECT_RC 1 EXPECT_FILE ${T}/invalid_replay_v2/${name}.expect)
+    endforeach()
+
     # Replay: 30 passos para a direita a 240 px/s, a 60 passos/s = +120 px.
     engine_test(replay_move_direita
         ARGS ${EXEMPLO} --frames 30 --inputs ${T}/replay/direita.json --dump-state -
@@ -137,6 +155,35 @@ if(NOT EMSCRIPTEN)
     engine_test(golden_exemplo_direita
         ARGS ${EXEMPLO} --frames 100 --inputs ${T}/replay/direita.json --dump-state -
         GOLDEN ${T}/golden/exemplo_direita.estado.json)
+
+    # Pong. Seed 7: a bola sai para a direita e, sem ninguém mexer, passa
+    # pela raquete direita; a esquerda pontua antes do passo 120.
+    engine_test(pong_valido ARGS ${PONG} --check
+        EXPECT_REGEX "\"ok\":true,.*\"version\":2,\"entities\":5")
+    engine_test(pong_ninguem_mexe ARGS ${PONG} --frames 120 --dump-state -
+        EXPECT_REGEX "\"vars\":{\"pontos_esq\":1,\"pontos_dir\":0}")
+    # A raquete direita sobe 30 passos, rebate a bola, e ninguém pontua.
+    engine_test(pong_p2_defende ARGS ${PONG} --frames 120 --inputs ${T}/replay/pong_p2_defende.json --dump-state -
+        EXPECT_REGEX "\"vars\":{\"pontos_esq\":0,\"pontos_dir\":0}.*\"id\":\"bola\",\"position\":\\[[0-9.]+,[0-9.]+\\],\"velocity\":\\[-260,")
+    # Apertar "reiniciar" volta tudo ao início (placar e passo da cena).
+    engine_test(pong_reinicia ARGS ${PONG} --frames 121 --inputs ${T}/replay/pong_reinicia.json --dump-state -
+        EXPECT_REGEX "\"tick\":121,\"time\":[0-9.]+,\"scene_tick\":0,\"vars\":{\"pontos_esq\":0,\"pontos_dir\":0}")
+    engine_test(determinismo_pong ARGS ${PONG} --frames 3000 --dump-state - TWICE)
+    engine_test(golden_pong_p2_defende
+        ARGS ${PONG} --frames 600 --inputs ${T}/replay/pong_p2_defende.json --dump-state -
+        GOLDEN ${T}/golden/pong_p2_defende.estado.json)
+
+    # Nave: tiros criados por spawn têm id estável ("tiro#N") e acertam inimigos.
+    engine_test(nave_valida ARGS ${NAVE} --check EXPECT_REGEX "\"ok\":true")
+    engine_test(nave_atira ARGS ${NAVE} --frames 300 --inputs ${T}/replay/nave_atira.json --dump-state -
+        EXPECT_REGEX "\"pontos\":1,.*\"id\":\"tiro#44\",\"prefab\":\"tiro\"")
+    engine_test(golden_nave_atira
+        ARGS ${NAVE} --frames 300 --inputs ${T}/replay/nave_atira.json --dump-state -
+        GOLDEN ${T}/golden/nave_atira.estado.json)
+
+    # Limite de entidades vivas: o spawn a mais é ignorado e o estado avisa.
+    engine_test(limite_de_entidades ARGS ${T}/scenes/limite_de_entidades.json --frames 1030 --dump-state -
+        EXPECT_REGEX "\"runtime_errors\":\\[{\"code\":\"too_many\",\"tick\":1025,\"count\":6")
 
     # Cena lida da entrada padrão ("-"); imagens relativas à pasta atual.
     engine_test(cena_pela_entrada_padrao ARGS - --check
