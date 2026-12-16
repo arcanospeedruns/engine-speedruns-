@@ -46,9 +46,8 @@
       "do": [
         { "add_var": { "var": "tamanho", "value": 1 } },
         { "add_var": { "var": "pontos", "value": 1 } },
-        { "set_position": { "target": "b", "position": [
-          { "random_int": [0, 29], "mul": 20, "add": 10 },
-          { "random_int": [2, 19], "mul": 20, "add": 10 } ] } }
+        { "set_position": { "target": "b", "free_cell": {
+          "grid": [30, 18], "cell": 20, "origin": [0, 40], "avoid_tag": ["cabeca", "cauda"] } } }
       ] },
     { "when": { "collision": ["cabeca", "cauda"] }, "active_in": ["jogo"], "do": [ { "set_state": "fim" } ] },
     { "when": { "exits_window": "cabeca" }, "active_in": ["jogo"], "do": [ { "set_state": "fim" } ] },

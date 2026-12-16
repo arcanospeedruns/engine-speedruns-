@@ -225,6 +225,42 @@ if(NOT EMSCRIPTEN)
     engine_test(golden_timers_e_alvos ARGS ${T}/scenes/timers_e_alvos.json --frames 40 --dump-state -
         GOLDEN ${T}/golden/timers_e_alvos.estado.json)
 
+    # Física, câmera, rotação e valores {prop}: cada cena é o plataforma.json
+    # com um erro de propósito, mesmo esquema de tests/invalid_v2.
+    set(PLATAFORMA ${CMAKE_SOURCE_DIR}/scenes/plataforma.json)
+    set(ASTEROIDES ${CMAKE_SOURCE_DIR}/scenes/asteroides.json)
+    file(GLOB INVALID_FISICA ${T}/invalid_fisica/*.json)
+    foreach(file ${INVALID_FISICA})
+        get_filename_component(name ${file} NAME_WE)
+        engine_test(invalido_fisica_${name} ARGS ${file} --check
+                    EXPECT_RC 1 EXPECT_FILE ${T}/invalid_fisica/${name}.expect)
+    endforeach()
+
+    # Plataforma: gravidade, colisão sólida, on_ground, câmera que segue.
+    engine_test(plataforma_valida ARGS ${PLATAFORMA} --check EXPECT_REGEX "\"ok\":true")
+    # Jogada gravada: pega as 5 moedas e chega à bandeira.
+    engine_test(plataforma_vence ARGS ${PLATAFORMA} --frames 700 --inputs ${T}/replay/plataforma_vence.json --dump-state -
+        EXPECT_REGEX "\"state\":\"venceu\".*\"camera\":\\[1600,0\\],\"vars\":{\"moedas\":5")
+    # Andar para a direita sem pular: cai no buraco e perde.
+    engine_test(plataforma_cai ARGS ${PLATAFORMA} --frames 300 --inputs ${T}/replay/plataforma_cai.json --dump-state -
+        EXPECT_REGEX "\"state\":\"perdeu\"")
+    engine_test(determinismo_plataforma ARGS ${PLATAFORMA} --frames 700 --inputs ${T}/replay/plataforma_vence.json --dump-state - TWICE)
+    engine_test(golden_plataforma_vence
+        ARGS ${PLATAFORMA} --frames 700 --inputs ${T}/replay/plataforma_vence.json --dump-state -
+        GOLDEN ${T}/golden/plataforma_vence.estado.json)
+
+    # Asteroides: rotação, empuxo, tiro na direção da nave, wrap, divisão.
+    engine_test(asteroides_valido ARGS ${ASTEROIDES} --check EXPECT_REGEX "\"ok\":true")
+    engine_test(asteroides_atira ARGS ${ASTEROIDES} --frames 300 --inputs ${T}/replay/asteroides_atira.json --dump-state -
+        EXPECT_REGEX "\"state\":\"jogo\".*\"vars\":{\"pontos\":230,\"vidas\":3")
+    # Parada no meio, a nave é atingida e perde uma vida (fica invulnerável).
+    engine_test(asteroides_parado ARGS ${ASTEROIDES} --frames 300 --inputs ${T}/replay/asteroides_parado.json --dump-state -
+        EXPECT_REGEX "\"vidas\":2,\"onda\":1,\"invulneravel\":1")
+    engine_test(determinismo_asteroides ARGS ${ASTEROIDES} --frames 3000 --inputs ${T}/replay/asteroides_atira.json --dump-state - TWICE)
+    engine_test(golden_asteroides_atira
+        ARGS ${ASTEROIDES} --frames 300 --inputs ${T}/replay/asteroides_atira.json --dump-state -
+        GOLDEN ${T}/golden/asteroides_atira.estado.json)
+
     # Com --frames e sem --dump-state -, a resposta também é JSON.
     engine_test(frames_responde_ok ARGS ${EXEMPLO} --frames 5 EXPECT_REGEX "^{\"ok\":true,.*\"ticks\":5}")
 

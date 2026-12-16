@@ -16,7 +16,7 @@ sugestão do nome mais parecido.
 Escrita em C com [raylib](https://www.raylib.com/). Gera executável nativo
 (Windows, Mac, Linux) e também roda no navegador via WebAssembly.
 
-## Estado atual (passo 3)
+## Estado atual (passo 4)
 
 - Loop principal com tempo fixo (`tick_rate` passos por segundo).
 - Formato de cena versão 2: ações nomeadas (teclas), variáveis, prefabs,
@@ -27,6 +27,10 @@ Escrita em C com [raylib](https://www.raylib.com/). Gera executável nativo
   entidades e comportamentos; grade de entidades (`grid`); alvos por tag e
   `spawned`; números vindos de variáveis, contagens e sorteios, sempre como
   objetos estruturados (`{"var": "x", "mul": 2}`), nunca como texto.
+- Física de plataforma (`body` com gravidade, colliders sólidos, `on_ground`),
+  câmera com rolagem, rotação e empuxo, entidades presas (`attach_to`), HUD
+  (`screen_space`), congelar no fim (`frozen_in`), ação segurada, leitura de
+  propriedades (`{"prop": "y", "of": "jogador"}`) e casa livre de grade.
 - Cenas da versão 1 continuam funcionando (convertidas na leitura).
 - Modo sem tela (headless), replay de entradas e estado final em JSON.
 - Formato completo, compacto para colar no prompt de uma IA:
@@ -48,6 +52,8 @@ cd build
 ./engine scenes/nave.json
 ./engine scenes/snake.json
 ./engine scenes/breakout.json
+./engine scenes/plataforma.json
+./engine scenes/asteroides.json
 ./engine scenes/exemplo.json        # cena da versão 1
 ```
 
@@ -55,6 +61,8 @@ cd build
 - `nave.json`: setas (ou A/D) movem, espaço atira.
 - `snake.json`: setas (ou WASD) viram a cobra; R reinicia depois do fim.
 - `breakout.json`: espaço começa, setas (ou A/D) movem a raquete; R reinicia no fim.
+- `plataforma.json`: Enter começa, setas (ou A/D) andam, espaço/cima pula; pegue as moedas e chegue à bandeira.
+- `asteroides.json`: Enter começa, esquerda/direita giram, cima acelera, espaço atira.
 - `exemplo.json`: setas ou WASD movem a nave azul.
 
 Esc fecha.

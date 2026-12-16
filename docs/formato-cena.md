@@ -68,6 +68,7 @@ Outros exemplos: `scenes/nave.json` (tiros e inimigos criados durante o jogo),
 | `prefabs`   | objeto | não | `{}` | nome → componentes (modelo para entidades e `spawn`; até 64) |
 | `entities`  | array | sim | — | entidades iniciais (até 1024, contando as geradas por `grid`) |
 | `rules`     | array | não | `[]` | regras (até 128) |
+| `camera`    | objeto | não | — | `{"follow": "id", "bounds": [x_min, y_min, x_max, y_max]}`: a câmera centra na entidade sem mostrar fora de `bounds`. Com `bounds`, "a janela" das bordas (`exits_window`, `bounce_window`, `wrap_window`, `destroy_offscreen`, `clamp_to_window`) passa a ser o mundo `bounds` |
 
 **Teclas** (nomes iguais aos da raylib): `KEY_A`…`KEY_Z`, `KEY_ZERO`…`KEY_NINE`,
 `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_SPACE`, `KEY_ENTER`, `KEY_TAB`,
@@ -89,10 +90,15 @@ Um prefab tem só componentes (sem `id`, `prefab`, `position` e `grid`).
 | `velocity`  | `[vx, vy]` | `[0, 0]` | pixels por segundo |
 | `layer`     | inteiro −1000–1000 | 0 | ordem de desenho: menor primeiro; empate = ordem de criação |
 | `tags`      | array de texto | `[]` | grupos usados pelas regras (até 32 tags diferentes na cena) |
-| `shape`     | `{"rect": [w, h]}` ou `{"circle": raio}`, mais `"color"` opcional (branco) | — | desenho geométrico |
+| `shape`     | `{"rect": [w, h]}`, `{"circle": raio}` ou `{"triangle": [w, h]}` (ponta para a frente), mais `"color"` opcional (branco) | — | desenho geométrico; gira com `rotation` |
+| `rotation`  | número (graus) | 0 | direção da entidade: 0 = para cima, 90 = para a direita (sentido horário). Usada no desenho da forma, em `add_velocity_forward` e em `spawn` com `forward_*` |
 | `sprite`    | `{"image": nome, "scale": 1, "rotation": 0, "tint": cor}` | — | imagem de `sprites`; rotação em graus, sentido horário |
 | `text`      | `{"value": texto, "size": 20, "color": cor}` | — | texto centrado na posição; `{nome}` mostra a variável `nome` |
-| `collider`  | `{"box": [w, h]}` | — | caixa de colisão centrada na posição (sem ela, não colide) |
+| `collider`  | `{"box": [w, h], "solid": false}` | — | caixa de colisão centrada na posição (sem ela, não colide). `"solid": true` = chão/parede: entidades com `body` não atravessam |
+| `body`      | `{"gravity": px/s²}` | — | física de plataforma: a gravidade soma em `vy` a cada passo; a entidade anda um eixo de cada vez e é empurrada para fora dos sólidos, zerando **só** a velocidade do eixo que bateu. Ao cair em cima de um sólido fica `on_ground` neste passo. Precisa de `collider` |
+| `screen_space` | booleano | `false` | HUD: desenhada na tela, sem câmera (placar, vidas) |
+| `attach_to` | id | — | presa a outra entidade: a cada passo vai para a posição dela + `attach_offset` (`[dx, dy]`); some quando a outra some. Não anda sozinha |
+| `frozen_in` | array de estados | — | nesses estados a entidade fica **visível mas parada** (sem mover, sem lifetime/timers); bom para a tela de fim |
 | `behaviors` | array de comportamentos | `[]` | até 4, cada tipo no máximo uma vez |
 | `lifetime`  | inteiro 1–10⁷ | — | passos até a entidade ser destruída sozinha (tiros, rastros, cauda da cobra) |
 | `timers`    | `{"nome": passos}` | — | timers que começam a contar quando a entidade entra no jogo (até 4); ao zerar disparam o evento `{"timer": "nome"}` |
@@ -140,6 +146,7 @@ fixo ou **um** destes objetos, calculado na hora em que a ação roda:
 | `{"random": [min, max]}` | real sorteado entre min e max |
 | `{"random_int": [a, b]}` | inteiro sorteado de a até b, inclusive |
 | `{"choice": [-1, 1]}` | um dos números da lista (1 a 8), sorteado |
+| `{"prop": "vy", "of": "jogador"}` | propriedade de uma entidade: `x`, `y`, `vx`, `vy`, `rotation` ou `on_ground` (1/0). `of` é um id, ou `self`/`a`/`b`/`spawned` onde valem (não uma tag). Não existe `"jogador.y"` |
 
 Todos os objetos aceitam `"mul"` e `"add"` opcionais: resultado = valor × mul + add.
 Ex.: `{"var": "tamanho", "mul": 8}`; casa de grade de 20 px: `{"random_int": [0, 29], "mul": 20, "add": 10}`.
@@ -175,10 +182,11 @@ os estados). As condições são conferidas no momento de cada disparo.
 | `{"collision": ["tagA", "tagB"]}` | uma vez por passo para cada par sobreposto: `a` com tagA, `b` com tagB, `a ≠ b`, os dois com `collider` (encostar não conta). Com tagA = tagB, cada par uma vez só | `a`, `b` |
 | `{"exits_window": "tag", "side": "left"}` | no passo em que uma entidade com a tag passa a estar **totalmente** fora da janela por esse lado. `side` (opcional, só aqui): `left`, `right`, `top`, `bottom` ou `any` (padrão) | `self` |
 | `{"action_pressed": "nome"}` | no passo em que a ação passou de solta para apertada | — |
-| `{"every_ticks": n}` | nos passos n, 2n, 3n… (contados desde o início ou o último `restart`) | — |
+| `{"every_ticks": n}` | nos passos n, 2n, 3n… (contados desde o início ou o último `restart`); com `"since_state": true`, contados desde a entrada no estado atual | — |
 | `{"start": true}` | no primeiro passo (e no primeiro depois de cada `restart`) | — |
 | `{"timer": "nome"}` | no passo em que o timer `nome` de uma entidade chega a 0 (ver `timers` e `start_timer`) | `self` (a dona do timer) |
 | `{"enters_state": "jogo"}` | no primeiro passo depois de entrar no estado (inclusive o inicial) | — |
+| `{"action_held": "nome"}` | em **todo** passo em que a ação está segurada (empuxo, tiro contínuo) | — |
 
 ### Condições (`if`)
 
@@ -188,6 +196,9 @@ os estados). As condições são conferidas no momento de cada disparo.
 | `{"var": "pontos", "gte": {"var": "recorde"}}` | variável com variável (qualquer VALOR serve) |
 | `{"count": "tijolo", "eq": 0}` | quantas entidades vivas têm a tag, comparado com o VALOR |
 | `{"state": "jogo"}` | o estado atual é esse (sem operador) |
+| `{"action_held": "pular"}` | a ação está segurada neste passo (sem operador) |
+| `{"on_ground": "jogador"}` | a entidade (com `body`) está no chão neste passo (sem operador). "No ar": `{"prop": "on_ground", "of": "jogador", "eq": 0}` |
+| `{"prop": "y", "of": "jogador", "gt": 400}` | propriedade de **uma** entidade comparada com o VALOR (props abaixo) |
 
 Operadores (exatamente um): `eq` (=), `ne` (≠), `lt` (<), `lte` (≤), `gt` (>), `gte` (≥).
 
@@ -209,12 +220,15 @@ Cada ação é um objeto com **uma** chave, o tipo.
 |------|---------|-----------|
 | `add_var` | `{"add_var": {"var": "pontos", "value": VALOR}}` | soma `value` à variável |
 | `set_var` | `{"set_var": {"var": "pontos", "value": VALOR}}` | muda a variável para `value` |
-| `destroy` | `{"destroy": ALVO}` | marca o alvo para sumir no fim do passo; ele não dispara mais eventos neste passo |
-| `spawn` | `{"spawn": {"prefab": "tiro", "at": ALVO}}` ou `{"spawn": {"prefab": "tiro", "position": [VALOR, VALOR]}}`; opcionais: `"offset": [VALOR, VALOR]`, `"random_offset": {"x": [min, max], "y": [min, max]}` (x e y opcionais), `"velocity": [VALOR, VALOR]`, `"lifetime": VALOR` | cria uma entidade do prefab na posição do alvo (uma em cada, se o alvo for `{"tag"}`) ou em `position`, mais `offset`, mais um sorteio de `random_offset`. `velocity` e `lifetime` substituem os do prefab (`lifetime` é arredondado para baixo, mínimo 1). Entra no fim do passo, com id `"<prefab>#<n>"` |
-| `set_position` | `{"set_position": {"target": ALVO, "position": [VALOR, VALOR]}}` | move o alvo para a posição |
+| `destroy` | `{"destroy": ALVO}` | marca o alvo para sumir no fim do passo; ele não dispara mais eventos neste passo, mas continua valendo como alvo nas ações seguintes da mesma lista (ex.: `spawn` com `"at": "b"` depois de `destroy "b"`) |
+| `spawn` | `{"spawn": {"prefab": "tiro", "at": ALVO}}` ou `{"spawn": {"prefab": "tiro", "position": [VALOR, VALOR]}}`; opcionais: `"offset": [VALOR, VALOR]`, `"random_offset": {"x": [min, max], "y": [min, max]}` (x e y opcionais), `"velocity": [VALOR, VALOR]`, `"lifetime": VALOR`, `"forward_speed": VALOR` e `"forward_offset": VALOR` (só com `at`: nasce à frente do `at` e com velocidade na direção da rotação dele — tiro de nave), ou `"free_cell": {"grid": [colunas, linhas], "cell": tamanho, "origin": [x, y], "avoid_tag": tag ou [tags]}` no lugar de `at`/`position` (sorteia uma casa da grade cujo centro não está dentro de nenhuma entidade com essas tags — comida do snake) | cria uma entidade do prefab na posição do alvo (uma em cada, se o alvo for `{"tag"}`) ou em `position`, mais `offset`, mais um sorteio de `random_offset`. `velocity` e `lifetime` substituem os do prefab (`lifetime` é arredondado para baixo, mínimo 1). Entra no fim do passo, com id `"<prefab>#<n>"` |
+| `set_position` | `{"set_position": {"target": ALVO, "position": [VALOR, VALOR]}}` ou com `"free_cell"` (como em `spawn`) | move o alvo para a posição |
 | `move` | `{"move": {"target": ALVO, "by": [VALOR, VALOR]}}` | soma `[dx, dy]` à posição (passo de grade: `{"var": "dx", "mul": 20}`) |
-| `set_velocity` | `{"set_velocity": {"target": ALVO, "velocity": [VALOR, VALOR]}}` | muda a velocidade |
-| `add_velocity` | `{"add_velocity": {"target": ALVO, "by": [VALOR, VALOR]}}` | soma à velocidade (gravidade: `every_ticks` 1 com `by: [0, 10]`) |
+| `set_velocity` | `{"set_velocity": {"target": ALVO, "velocity": [VALOR, VALOR]}}` ou por eixo: `{"set_velocity": {"target": ALVO, "y": VALOR}}` | muda a velocidade (por eixo: o outro eixo não muda; pulo = `"y": -450`) |
+| `add_velocity` | `{"add_velocity": {"target": ALVO, "by": [VALOR, VALOR]}}` ou por eixo `"x"`/`"y"` | soma à velocidade (para gravidade prefira `body`) |
+| `rotate` | `{"rotate": {"target": ALVO, "by": VALOR}}` | soma graus à rotação |
+| `set_rotation` | `{"set_rotation": {"target": ALVO, "angle": VALOR}}` | muda a rotação |
+| `add_velocity_forward` | `{"add_velocity_forward": {"target": ALVO, "speed": VALOR, "max_speed": VALOR}}` | empuxo: soma `speed` na direção da rotação; com `max_speed` (opcional) a rapidez não passa do limite |
 | `reflect` | `{"reflect": {"target": ALVO, "axis": "x"}}`; `axis`: `"x"`, `"y"` ou `"auto"`; opcional `"angle_from_offset": graus` (1–89) | em regra `collision` com alvo `a` ou `b`: empurra o alvo para fora da caixa do outro no eixo e faz a velocidade do eixo apontar para longe dele. `"auto"` escolhe o eixo de **menor sobreposição** (bateu de lado → x; em cima/embaixo → y). `angle_from_offset` (raquetes): mantém a rapidez e inclina a saída conforme onde bateu na caixa do outro: centro = reto, ponta = o ângulo máximo. Fora de colisão (ou com outro alvo): só inverte o sinal da velocidade do eixo; `"auto"` e o ângulo exigem `collision` + `a`/`b` |
 | `random_velocity` | `{"random_velocity": {"target": ALVO, "x": [min, max], "y": [min, max]}}` | sorteia `vx` em [min, max] e depois `vy` (o mesmo que `set_velocity` com `{"random"}`) |
 | `start_timer` | `{"start_timer": {"target": ALVO, "timer": "nome", "ticks": VALOR}}` | (re)começa o timer no alvo; daqui a `ticks` passos dispara `{"timer": "nome"}` com `self` = o alvo. É o jeito de **atrasar** ações. Até 4 timers por entidade |
@@ -230,9 +244,11 @@ Cada ação é um objeto com **uma** chave, o tipo.
 Sempre a mesma, para o resultado ser reproduzível:
 
 1. **Entrada**: quais ações estão apertadas; "pressed" = apertada agora e solta no passo anterior.
-2. Para cada entidade **ativa no estado atual**, em ordem de criação:
+2. Para cada entidade **ativa no estado atual** e não congelada (`frozen_in`), em ordem de criação:
    a. `axis_move` define a velocidade;
-   b. **movimento**: `posição += velocidade × (1 / tick_rate)`;
+   b. **movimento**: `posição += velocidade × (1 / tick_rate)`. Com `body`: gravidade em `vy`,
+      anda em x e sai dos sólidos, anda em y e sai dos sólidos (`on_ground` se caiu em cima).
+      Com `attach_to`: não anda (copia a posição da outra depois do passo 2);
    c. bordas: `clamp_to_window`, `bounce_window`, `wrap_window` (na ordem da lista `behaviors`);
    d. marca por quais lados ela passou a ficar totalmente fora; `destroy_offscreen` destrói;
    e. `lifetime` e timers contam 1: `lifetime` chegando a 0 destrói; timer chegando a 0 dispara `timer` neste passo.
@@ -240,7 +256,8 @@ Sempre a mesma, para o resultado ser reproduzível:
    Mudanças feitas por uma ação (`set_position`, `move`...) já valem para as regras seguintes do mesmo passo;
    `exits_window` causado por elas só aparece no passo seguinte.
 4. **Fim do passo**: some quem foi destruído; entram as criadas por `spawn`, na ordem
-   em que foram pedidas; se houve `restart`, a cena volta ao início; depois vale o `set_state`.
+   em que foram pedidas; se houve `restart`, a cena volta ao início; depois vale o `set_state`;
+   presas (`attach_to`) e câmera são atualizadas.
 
 Uma entidade criada com `lifetime: n` aparece em n estados seguidos e some no passo n depois de criada.
 Limite: 1024 entidades vivas. Um `spawn` além disso é ignorado e aparece em

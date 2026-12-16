@@ -467,7 +467,7 @@ static void parse_shape(const cJSON *obj, const char *path, Entity *ent, JsonErr
     bool has_circle = cJSON_GetObjectItemCaseSensitive(shape, "circle") != NULL;
     bool has_tri = cJSON_GetObjectItemCaseSensitive(shape, "triangle") != NULL;
     if (has_rect + has_circle + has_tri != 1) {
-        jc_error(e, p, has_rect + has_circle + has_tri ? "invalid_value" : "missing_field",
+        jc_error(e, p, (has_rect + has_circle + has_tri) ? "invalid_value" : "missing_field",
                  "use exatamente um de \"rect\": [w, h], \"circle\": raio ou \"triangle\": [w, h]");
         return;
     }
@@ -1778,7 +1778,7 @@ static void parse_spawn(const cJSON *v, const char *p, const Scene *s, const Rul
     bool has_pos = cJSON_GetObjectItemCaseSensitive(v, "position") != NULL;
     bool has_cell = cJSON_GetObjectItemCaseSensitive(v, "free_cell") != NULL;
     if (has_at + has_pos + has_cell != 1) {
-        jc_error(e, p, has_at + has_pos + has_cell ? "invalid_value" : "missing_field",
+        jc_error(e, p, (has_at + has_pos + has_cell) ? "invalid_value" : "missing_field",
                  "use exatamente um de \"at\" (alvo), \"position\": [x, y] ou \"free_cell\"");
     }
     a->has_at = has_at;

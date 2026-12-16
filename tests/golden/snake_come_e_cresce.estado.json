@@ -1,7 +1,7 @@
 {"format":"engine-state","version":2,"tick":120,"time":2,"scene_tick":120,"state":"jogo","state_tick":120,"vars":{"dx":1,"dy":0,"ndx":1,"ndy":0,"tamanho":4,"pontos":1},"entities":[
   {"id":"placar","position":[300,14],"velocity":[0,0],"layer":2,"tags":[],"text":{"value":"pontos 1","size":20,"color":[220,230,220,255]}},
   {"id":"cabeca","position":[410,210],"velocity":[0,0],"layer":1,"tags":["cabeca"],"shape":{"rect":[18,18],"color":[150,240,120,255]},"collider":{"box":[18,18]}},
-  {"id":"comida","position":[190,130],"velocity":[0,0],"layer":0,"tags":["comida"],"shape":{"circle":8,"color":[240,80,70,255]},"collider":{"box":[16,16]}},
+  {"id":"comida","position":[390,150],"velocity":[0,0],"layer":0,"tags":["comida"],"shape":{"circle":8,"color":[240,80,70,255]},"collider":{"box":[16,16]}},
   {"id":"aviso","position":[300,340],"velocity":[0,0],"layer":3,"tags":[],"text":{"value":"FIM! 1 pontos - R reinicia","size":30,"color":[255,220,90,255]},"active":false},
   {"id":"cauda#12","prefab":"cauda","position":[330,210],"velocity":[0,0],"layer":0,"tags":["cauda"],"shape":{"rect":[18,18],"color":[70,190,90,255]},"collider":{"box":[18,18]},"lifetime":8},
   {"id":"cauda#13","prefab":"cauda","position":[350,210],"velocity":[0,0],"layer":0,"tags":["cauda"],"shape":{"rect":[18,18],"color":[70,190,90,255]},"collider":{"box":[18,18]},"lifetime":16},

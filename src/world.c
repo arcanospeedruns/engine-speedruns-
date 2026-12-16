@@ -93,7 +93,12 @@ bool world_entity_frozen(const World *w, const Entity *e) {
     return (e->frozen_in >> w->state) & 1u;
 }
 
-// "attach_to": cada entidade presa vai para a posição da outra + offset.
+static double det_sin_deg(double deg);
+static double det_cos_deg(double deg);
+
+// "attach_to": cada entidade presa vai para a posição da outra + offset e
+// gira junto: o offset é girado pela rotação da outra e a rotação é
+// copiada (uma chama atrás da nave continua atrás quando ela vira).
 // Em ordem de criação. Se a outra sumiu e `kill_orphans`, a presa é
 // destruída junto; parada ("frozen_in") não muda.
 static void update_attachments(World *w, bool kill_orphans) {
@@ -105,8 +110,18 @@ static void update_attachments(World *w, bool kill_orphans) {
             if (kill_orphans) e->dead = true;
             continue;
         }
-        e->x = w->entities[p].x + e->attach_dx;
-        e->y = w->entities[p].y + e->attach_dy;
+        const Entity *parent = &w->entities[p];
+        double dx = e->attach_dx, dy = e->attach_dy;
+        if (parent->rotation != 0) {
+            // Rotação no sentido horário (y para baixo).
+            double c = det_cos_deg(parent->rotation), sn = det_sin_deg(parent->rotation);
+            double rx = dx * c - dy * sn, ry = dx * sn + dy * c;
+            dx = rx;
+            dy = ry;
+        }
+        e->x = (float)(parent->x + dx);
+        e->y = (float)(parent->y + dy);
+        e->rotation = parent->rotation;
     }
 }
 
