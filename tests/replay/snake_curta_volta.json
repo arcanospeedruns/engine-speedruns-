@@ -1,0 +1,12 @@
+{
+  "format": "engine-inputs",
+  "version": 1,
+  "segments": [
+    { "ticks": 10, "hold": [] },
+    { "ticks": 2, "hold": ["baixo"] },
+    { "ticks": 6, "hold": [] },
+    { "ticks": 2, "hold": ["esquerda"] },
+    { "ticks": 6, "hold": [] },
+    { "ticks": 2, "hold": ["cima"] }
+  ]
+}

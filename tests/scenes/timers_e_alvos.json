@@ -1,0 +1,36 @@
+{
+  "format": "engine-scene",
+  "version": 2,
+  "seed": 3,
+  "window": { "width": 400, "height": 300 },
+  "vars": { "tiques": 0, "limite": 3, "pedras": 0, "sorteio": 0 },
+  "states": ["inicio", "depois"],
+  "prefabs": {
+    "pedra": { "tags": ["pedra"], "shape": { "rect": [10, 10] } },
+    "faisca": { "tags": ["faisca"], "lifetime": 4 }
+  },
+  "entities": [
+    { "id": "relogio", "position": [0, 0], "timers": { "tique": 10 } },
+    { "id": "p1", "prefab": "pedra", "position": [50, 50] },
+    { "id": "p2", "prefab": "pedra", "position": [80, 50] },
+    { "id": "so_depois", "position": [10, 10], "active_in": ["depois"], "velocity": [60, 0] }
+  ],
+  "rules": [
+    { "when": { "start": true },
+      "do": [ { "spawn": { "prefab": "pedra", "position": [200, 100] } },
+              { "set_velocity": { "target": "spawned", "velocity": [6, 0] } },
+              { "hide": "spawned" },
+              { "spawn": { "prefab": "faisca", "at": { "tag": "pedra" } } } ] },
+    { "when": { "timer": "tique" },
+      "do": [ { "add_var": { "var": "tiques", "value": 1 } },
+              { "start_timer": { "target": "self", "timer": "tique", "ticks": 10 } } ] },
+    { "when": { "every_ticks": 1 }, "if": [ { "var": "tiques", "gte": { "var": "limite" } }, { "state": "inicio" } ],
+      "do": [ { "set_state": "depois" },
+              { "set_var": { "var": "pedras", "value": { "count": "pedra", "mul": 10, "add": 1 } } },
+              { "add_velocity": { "target": { "tag": "pedra" }, "by": [0, 60] } },
+              { "set_var": { "var": "sorteio", "value": { "random_int": [1, 6] } } } ] },
+    { "when": { "enters_state": "depois" },
+      "do": [ { "start_timer": { "target": "p1", "timer": "sumir", "ticks": { "var": "limite", "mul": 2 } } } ] },
+    { "when": { "timer": "sumir" }, "do": [ { "destroy": "self" } ] }
+  ]
+}

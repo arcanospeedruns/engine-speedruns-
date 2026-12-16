@@ -1,0 +1,14 @@
+{"format":"engine-state","version":2,"tick":300,"time":5,"scene_tick":300,"state":"jogo","state_tick":299,"vars":{"pontos":230,"vidas":3,"onda":1,"invulneravel":0},"entities":[
+  {"id":"titulo","position":[400,250],"velocity":[0,0],"layer":9,"tags":[],"text":{"value":"ASTEROIDES","size":56,"color":[150,200,255,255]},"active":false},
+  {"id":"dica","position":[400,320],"velocity":[0,0],"layer":9,"tags":[],"text":{"value":"ENTER começa - setas giram e aceleram, espaço atira","size":20,"color":[255,255,255,255]},"active":false},
+  {"id":"hud","position":[400,18],"velocity":[0,0],"layer":9,"tags":[],"text":{"value":"pontos 230   vidas 3   onda 1","size":20,"color":[220,220,235,255]}},
+  {"id":"nave","position":[400,112.792923],"velocity":[0,-67.6757278],"layer":2,"tags":["nave"],"shape":{"triangle":[22,28],"color":[110,220,255,255]},"collider":{"box":[18,18]},"behaviors":["wrap_window"]},
+  {"id":"chama","position":[400,130.792923],"velocity":[0,0],"layer":1,"tags":[],"shape":{"circle":4,"color":[255,140,40,255]},"attach_to":"nave","visible":false},
+  {"id":"fim_txt","position":[400,270],"velocity":[0,0],"layer":10,"tags":[],"text":{"value":"FIM - 230 pontos","size":44,"color":[255,100,100,255]},"active":false},
+  {"id":"fim_dica","position":[400,330],"velocity":[0,0],"layer":10,"tags":[],"text":{"value":"ENTER volta ao menu","size":20,"color":[255,255,255,255]},"active":false},
+  {"id":"pequena#19","prefab":"pequena","position":[264.458313,142.805908],"velocity":[44.0048485,20.9306889],"layer":0,"tags":["rocha","pequena"],"shape":{"rect":[20,20],"color":[200,180,150,255]},"collider":{"box":[20,20]},"rotation":348,"behaviors":["wrap_window"]},
+  {"id":"pequena#20","prefab":"pequena","position":[705.612976,54.5580482],"velocity":[-53.9725571,-1.89187479],"layer":0,"tags":["rocha","pequena"],"shape":{"rect":[20,20],"color":[200,180,150,255]},"collider":{"box":[20,20]},"rotation":348,"behaviors":["wrap_window"]},
+  {"id":"pequena#26","prefab":"pequena","position":[648.95459,286.660095],"velocity":[-58.0419235,-25.7071304],"layer":0,"tags":["rocha","pequena"],"shape":{"rect":[20,20],"color":[200,180,150,255]},"collider":{"box":[20,20]},"rotation":333,"behaviors":["wrap_window"]},
+  {"id":"pequena#27","prefab":"pequena","position":[545.883301,28.0434647],"velocity":[-85.8969116,-95.6043777],"layer":0,"tags":["rocha","pequena"],"shape":{"rect":[20,20],"color":[200,180,150,255]},"collider":{"box":[20,20]},"rotation":333,"behaviors":["wrap_window"]},
+  {"id":"pequena#58","prefab":"pequena","position":[569.669189,226.702911],"velocity":[37.1511612,-92.3018646],"layer":0,"tags":["rocha","pequena"],"shape":{"rect":[20,20],"color":[200,180,150,255]},"collider":{"box":[20,20]},"rotation":193.5,"behaviors":["wrap_window"]}
+],"runtime_errors":[]}

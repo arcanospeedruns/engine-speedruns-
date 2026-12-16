@@ -1,0 +1,4 @@
+{"format":"engine-state","version":2,"tick":100,"time":1.66666667,"scene_tick":100,"vars":{},"entities":[
+  {"id":"jogador","position":[520,300],"velocity":[0,0],"layer":0,"tags":[],"sprite":{"image":"nave","scale":4,"rotation":0,"tint":[255,255,255,255]},"behaviors":["input"]},
+  {"id":"inimigo","position":[200,90],"velocity":[60,0],"layer":0,"tags":[],"sprite":{"image":"nave","scale":3,"rotation":180,"tint":[255,120,120,255]}}
+],"runtime_errors":[]}

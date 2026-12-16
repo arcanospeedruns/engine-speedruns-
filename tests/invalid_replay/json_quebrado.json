@@ -1,0 +1,2 @@
+{ "format": "engine-inputs", "version": 1,
+  "segments": [ { "ticks": 30, "hold": ["right"] }, ] }

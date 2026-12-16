@@ -1,0 +1,7 @@
+{"format":"engine-state","version":2,"tick":600,"time":10,"scene_tick":600,"vars":{"pontos_esq":1,"pontos_dir":1},"entities":[
+  {"id":"rede","position":[400,225],"velocity":[0,0],"layer":-1,"tags":[],"shape":{"rect":[4,450],"color":[60,64,90,255]}},
+  {"id":"placar","position":[400,36],"velocity":[0,0],"layer":0,"tags":[],"text":{"value":"1   1","size":40,"color":[200,200,220,255]}},
+  {"id":"p1","prefab":"raquete","position":[30,225],"velocity":[0,0],"layer":0,"tags":["raquete"],"shape":{"rect":[12,80],"color":[240,240,240,255]},"collider":{"box":[12,80]},"behaviors":["axis_move"]},
+  {"id":"p2","prefab":"raquete","position":[770,45],"velocity":[0,0],"layer":0,"tags":["raquete"],"shape":{"rect":[12,80],"color":[240,240,240,255]},"collider":{"box":[12,80]},"behaviors":["axis_move"]},
+  {"id":"bola","position":[742.33252,106.230095],"velocity":[260,-90.2046509],"layer":0,"tags":["bola"],"shape":{"circle":8,"color":[255,210,80,255]},"collider":{"box":[16,16]},"behaviors":["bounce_window"]}
+],"runtime_errors":[]}

@@ -1,0 +1,50 @@
+{
+  "format": "engine-scene",
+  "version": 2,
+  "tick_rate": 60,
+  "seed": 42,
+  "window": { "width": 480, "height": 640, "title": "nave", "background": [8, 8, 20] },
+  "actions": {
+    "esquerda": ["KEY_LEFT", "KEY_A"],
+    "direita": ["KEY_RIGHT", "KEY_D"],
+    "atirar": ["KEY_SPACE"]
+  },
+  "vars": { "pontos": 0, "vidas": 3 },
+  "prefabs": {
+    "tiro": {
+      "tags": ["tiro"],
+      "velocity": [0, -480],
+      "shape": { "rect": [4, 12], "color": [255, 230, 90] },
+      "collider": { "box": [4, 12] },
+      "behaviors": [ { "destroy_offscreen": {} } ]
+    },
+    "inimigo": {
+      "tags": ["inimigo"],
+      "velocity": [0, 90],
+      "shape": { "rect": [28, 20], "color": [230, 70, 90] },
+      "collider": { "box": [28, 20] }
+    }
+  },
+  "entities": [
+    { "id": "nave", "position": [240, 600], "tags": ["nave"], "layer": 1,
+      "shape": { "rect": [32, 20], "color": [80, 200, 255] },
+      "collider": { "box": [32, 20] },
+      "behaviors": [ { "axis_move": { "left": "esquerda", "right": "direita", "speed": 300, "clamp_to_window": true } } ] },
+    { "id": "placar", "position": [240, 24], "layer": 2,
+      "text": { "value": "pontos {pontos}   vidas {vidas}", "size": 20, "color": [220, 220, 240] } }
+  ],
+  "rules": [
+    { "when": { "action_pressed": "atirar" },
+      "do": [ { "spawn": { "prefab": "tiro", "at": "nave", "offset": [0, -18] } } ] },
+    { "when": { "every_ticks": 40 },
+      "do": [ { "spawn": { "prefab": "inimigo", "position": [240, 60], "random_offset": { "x": [-210, 210], "y": [0, 0] } } } ] },
+    { "when": { "collision": ["tiro", "inimigo"] },
+      "do": [ { "destroy": "a" }, { "destroy": "b" }, { "add_var": { "var": "pontos", "value": 1 } } ] },
+    { "when": { "collision": ["inimigo", "nave"] },
+      "do": [ { "restart": true } ] },
+    { "when": { "exits_window": "inimigo", "side": "bottom" },
+      "do": [ { "destroy": "self" }, { "add_var": { "var": "vidas", "value": -1 } } ] },
+    { "when": { "every_ticks": 1 }, "if": [ { "var": "vidas", "lte": 0 } ],
+      "do": [ { "restart": true } ] }
+  ]
+}

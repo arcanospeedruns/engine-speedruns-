@@ -1,0 +1,62 @@
+{
+  "format": "engine-scene",
+  "version": 2,
+  "seed": 5,
+  "window": { "width": 800, "height": 500, "title": "breakout", "background": [10, 10, 24] },
+  "actions": {
+    "esquerda": ["KEY_LEFT", "KEY_A"],
+    "direita": ["KEY_RIGHT", "KEY_D"],
+    "lancar": ["KEY_SPACE"],
+    "reiniciar": ["KEY_R"]
+  },
+  "vars": { "pontos": 0, "vidas": 3 },
+  "states": ["menu", "jogo", "fim", "vitoria"],
+  "prefabs": {
+    "tijolo": { "tags": ["tijolo"], "shape": { "rect": [74, 22] }, "collider": { "box": [74, 22] } }
+  },
+  "entities": [
+    { "id": "placar", "position": [400, 18], "layer": 2,
+      "text": { "value": "pontos {pontos}   vidas {vidas}", "size": 20, "color": [210, 210, 230] } },
+    { "id": "titulo", "position": [400, 300], "layer": 2, "active_in": ["menu"],
+      "text": { "value": "BREAKOUT - espaço para começar", "size": 28, "color": [120, 200, 255] } },
+    { "id": "derrota", "position": [400, 300], "layer": 2, "active_in": ["fim"],
+      "text": { "value": "FIM DE JOGO - R reinicia", "size": 32, "color": [255, 90, 90] } },
+    { "id": "vitoria", "position": [400, 300], "layer": 2, "active_in": ["vitoria"],
+      "text": { "value": "VOCÊ VENCEU! {pontos} pontos - R reinicia", "size": 32, "color": [120, 255, 140] } },
+    { "id": "raquete", "position": [400, 470], "tags": ["raquete"],
+      "shape": { "rect": [100, 14], "color": [120, 180, 255] }, "collider": { "box": [100, 14] },
+      "behaviors": [ { "axis_move": { "left": "esquerda", "right": "direita", "speed": 420,
+                                      "clamp_to_window": true, "active_in": ["jogo"] } } ] },
+    { "id": "bola", "position": [400, 450], "tags": ["bola"],
+      "shape": { "circle": 7 }, "collider": { "box": [14, 14] },
+      "behaviors": [ { "bounce_window": { "sides": ["left", "right", "top"] } } ] },
+    { "id": "vermelho", "prefab": "tijolo", "position": [40, 60],
+      "grid": { "cols": 10, "rows": 2, "spacing": [80, 28] },
+      "shape": { "rect": [74, 22], "color": [230, 80, 80] } },
+    { "id": "amarelo", "prefab": "tijolo", "position": [40, 116],
+      "grid": { "cols": 10, "rows": 2, "spacing": [80, 28] },
+      "shape": { "rect": [74, 22], "color": [230, 200, 70] } }
+  ],
+  "rules": [
+    { "when": { "action_pressed": "lancar" }, "active_in": ["menu"], "do": [ { "set_state": "jogo" } ] },
+    { "when": { "enters_state": "jogo" },
+      "do": [ { "set_velocity": { "target": "bola", "velocity": [ { "choice": [-1, 1], "mul": 180 }, -320 ] } } ] },
+
+    { "when": { "collision": ["raquete", "bola"] },
+      "do": [ { "reflect": { "target": "b", "axis": "y", "angle_from_offset": 60 } } ] },
+    { "when": { "collision": ["bola", "tijolo"] },
+      "do": [ { "reflect": { "target": "a", "axis": "auto" } }, { "destroy": "b" },
+              { "add_var": { "var": "pontos", "value": 10 } } ] },
+    { "when": { "every_ticks": 1 }, "active_in": ["jogo"], "if": [ { "count": "tijolo", "eq": 0 } ],
+      "do": [ { "set_state": "vitoria" }, { "set_velocity": { "target": "bola", "velocity": [0, 0] } } ] },
+
+    { "when": { "exits_window": "bola", "side": "bottom" }, "active_in": ["jogo"],
+      "do": [ { "add_var": { "var": "vidas", "value": -1 } },
+              { "set_position": { "target": "self", "position": [400, 450] } },
+              { "set_velocity": { "target": "self", "velocity": [ { "choice": [-1, 1], "mul": 180 }, -320 ] } } ] },
+    { "when": { "exits_window": "bola", "side": "bottom" }, "active_in": ["jogo"], "if": [ { "var": "vidas", "lte": 0 } ],
+      "do": [ { "set_state": "fim" }, { "set_velocity": { "target": "self", "velocity": [0, 0] } } ] },
+
+    { "when": { "action_pressed": "reiniciar" }, "active_in": ["fim", "vitoria"], "do": [ { "restart": true } ] }
+  ]
+}

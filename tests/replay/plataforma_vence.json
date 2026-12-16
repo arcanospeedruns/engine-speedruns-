@@ -1,0 +1,19 @@
+{
+  "format": "engine-inputs",
+  "version": 1,
+  "segments": [
+    {"ticks": 2, "hold": ["ok"]},
+    {"ticks": 3, "hold": []},
+    {"ticks": 50, "hold": ["direita"]},
+    {"ticks": 20, "hold": ["direita", "pular"]},
+    {"ticks": 45, "hold": ["direita"]},
+    {"ticks": 20, "hold": ["direita", "pular"]},
+    {"ticks": 160, "hold": ["direita"]},
+    {"ticks": 20, "hold": ["direita", "pular"]},
+    {"ticks": 40, "hold": ["direita"]},
+    {"ticks": 20, "hold": ["direita", "pular"]},
+    {"ticks": 160, "hold": ["direita"]},
+    {"ticks": 10, "hold": ["direita", "pular"]},
+    {"ticks": 80, "hold": ["direita"]}
+  ]
+}
