@@ -32,6 +32,7 @@ add_executable(engine
     src/main.c
     src/scene.c
     src/replay.c
+    src/json_check.c
     third_party/cjson/cJSON.c
 )
 target_include_directories(engine PRIVATE src third_party/cjson)
@@ -74,24 +75,79 @@ else()
     )
 endif()
 
-# Testes: `ctest --test-dir build`. Cada cena em tests/invalid/ tem que ser
-# rejeitada com o erro esperado (o "path" escrito no nome do teste).
+# Testes: `ctest --test-dir build`. Cada teste roda a engine pelo script
+# tests/run_test.cmake (cmake -P, funciona em qualquer sistema), que confere
+# o código de saída E o conteúdo da saída. Ver o cabeçalho do script.
 if(NOT EMSCRIPTEN)
     enable_testing()
-    add_test(NAME exemplo_valido COMMAND engine ${CMAKE_SOURCE_DIR}/scenes/exemplo.json --check)
-    file(GLOB INVALID_SCENES ${CMAKE_SOURCE_DIR}/tests/invalid/*.json)
-    foreach(scene ${INVALID_SCENES})
-        get_filename_component(name ${scene} NAME_WE)
-        file(READ ${CMAKE_SOURCE_DIR}/tests/invalid/${name}.expect expected)
-        string(STRIP "${expected}" expected)
-        add_test(NAME invalido_${name} COMMAND engine ${scene} --check)
-        set_tests_properties(invalido_${name} PROPERTIES
-            PASS_REGULAR_EXPRESSION "${expected}"
-            FAIL_REGULAR_EXPRESSION "\"ok\":true")
+    set(T ${CMAKE_SOURCE_DIR}/tests)
+    set(EXEMPLO ${CMAKE_SOURCE_DIR}/scenes/exemplo.json)
+
+    # engine_test(nome ARGS a b c [EXPECT_RC n] [EXPECT_FILE f] [EXPECT_REGEX r]
+    #             [GOLDEN f] [STDIN f] [WORKDIR d] [TWICE])
+    function(engine_test name)
+        cmake_parse_arguments(T "TWICE" "EXPECT_RC;EXPECT_FILE;EXPECT_REGEX;GOLDEN;STDIN;WORKDIR"
+                              "ARGS" ${ARGN})
+        string(REPLACE ";" "|" args "${T_ARGS}")
+        set(defs -DENGINE=$<TARGET_FILE:engine> "-DARGS=${args}")
+        foreach(opt EXPECT_RC EXPECT_FILE EXPECT_REGEX GOLDEN STDIN WORKDIR)
+            if(DEFINED T_${opt})
+                list(APPEND defs "-D${opt}=${T_${opt}}")
+            endif()
+        endforeach()
+        if(T_TWICE)
+            list(APPEND defs -DTWICE=1)
+        endif()
+        add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} ${defs} -P ${CMAKE_SOURCE_DIR}/tests/run_test.cmake)
+    endfunction()
+
+    engine_test(exemplo_valido ARGS ${EXEMPLO} --check EXPECT_REGEX "\"ok\":true")
+
+    # Cenas erradas de propósito: tests/invalid/X.json com o erro esperado em
+    # X.expect (uma expressão regular por linha, todas têm que aparecer).
+    file(GLOB INVALID_SCENES ${T}/invalid/*.json)
+    foreach(file ${INVALID_SCENES})
+        get_filename_component(name ${file} NAME_WE)
+        engine_test(invalido_${name} ARGS ${file} --check
+                    EXPECT_RC 1 EXPECT_FILE ${T}/invalid/${name}.expect)
     endforeach()
+
+    # Replays errados de propósito, mesmo esquema, em tests/invalid_replay/.
+    file(GLOB INVALID_REPLAYS ${T}/invalid_replay/*.json)
+    foreach(file ${INVALID_REPLAYS})
+        get_filename_component(name ${file} NAME_WE)
+        engine_test(replay_invalido_${name} ARGS ${EXEMPLO} --check --inputs ${file}
+                    EXPECT_RC 1 EXPECT_FILE ${T}/invalid_replay/${name}.expect)
+    endforeach()
+
     # Replay: 30 passos para a direita a 240 px/s, a 60 passos/s = +120 px.
-    add_test(NAME replay_move_direita COMMAND engine ${CMAKE_SOURCE_DIR}/scenes/exemplo.json
-        --frames 30 --inputs ${CMAKE_SOURCE_DIR}/tests/replay/direita.json --dump-state -)
-    set_tests_properties(replay_move_direita PROPERTIES
-        PASS_REGULAR_EXPRESSION "\"jogador\",\"position\":\\[520,300\\]")
+    engine_test(replay_move_direita
+        ARGS ${EXEMPLO} --frames 30 --inputs ${T}/replay/direita.json --dump-state -
+        EXPECT_REGEX "\"jogador\",\"position\":\\[520,300\\]")
+
+    # Determinismo: duas execuções com a mesma entrada dão o mesmo estado,
+    # byte a byte. "Golden": o estado tem que ser igual ao arquivo guardado;
+    # se a simulação mudar de propósito, regrave o arquivo e revise a diferença.
+    engine_test(determinismo
+        ARGS ${EXEMPLO} --frames 100 --inputs ${T}/replay/direita.json --dump-state -
+        TWICE)
+    engine_test(golden_exemplo_direita
+        ARGS ${EXEMPLO} --frames 100 --inputs ${T}/replay/direita.json --dump-state -
+        GOLDEN ${T}/golden/exemplo_direita.estado.json)
+
+    # Cena lida da entrada padrão ("-"); imagens relativas à pasta atual.
+    engine_test(cena_pela_entrada_padrao ARGS - --check
+        STDIN ${EXEMPLO} WORKDIR ${CMAKE_SOURCE_DIR}/scenes
+        EXPECT_REGEX "\"ok\":true,\"file\":\"-\"")
+
+    # Linha de comando: valores ruins e opções repetidas são erro de uso (2).
+    engine_test(frames_com_lixo ARGS ${EXEMPLO} --frames 3abc EXPECT_RC 2 EXPECT_REGEX "--frames espera")
+    engine_test(frames_grande_demais ARGS ${EXEMPLO} --frames 100000001 EXPECT_RC 2 EXPECT_REGEX "--frames espera")
+    engine_test(frames_no_limite ARGS ${EXEMPLO} --frames 100000000 --check EXPECT_REGEX "\"ok\":true")
+    engine_test(opcao_repetida ARGS ${EXEMPLO} --inputs ${T}/replay/direita.json --inputs ${T}/replay/direita.json
+        EXPECT_RC 2 EXPECT_REGEX "--inputs repetida")
+    engine_test(duas_cenas ARGS ${EXEMPLO} ${EXEMPLO} --check EXPECT_RC 2 EXPECT_REGEX "mais de um arquivo de cena")
+    engine_test(cena_inexistente ARGS ${T}/nao_existe.json --check EXPECT_RC 1 EXPECT_REGEX "\"code\":\"file_not_found\"")
+    engine_test(dump_sem_permissao ARGS ${EXEMPLO} --frames 1 --dump-state ${T}/pasta_que_nao_existe/estado.json
+        EXPECT_RC 1 EXPECT_REGEX "\"code\":\"file_write_failed\"")
 endif()

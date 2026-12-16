@@ -1,1 +1,2 @@
-"path":"\$\.entities\[0\]\.id","message":"id vazio
+"path":"\$\.entities\[0\]\.id","code":"empty_value"
+id vazio

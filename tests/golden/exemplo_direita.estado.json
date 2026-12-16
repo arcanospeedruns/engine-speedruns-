@@ -1,0 +1,4 @@
+{"tick":100,"time":1.66666667,"entities":[
+  {"id":"jogador","position":[520,300],"velocity":[0,0],"rotation":0},
+  {"id":"inimigo","position":[200,90],"velocity":[60,0],"rotation":180}
+]}

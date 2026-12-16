@@ -1,109 +1,121 @@
 // replay.c — leitura do arquivo de entradas gravadas (ver replay.h).
+//
+// Usa o mesmo validador da cena (json_check.c): chave repetida, campo
+// desconhecido, tipo errado e JSON quebrado (com linha e coluna) viram erro
+// no mesmo formato.
 #include "replay.h"
 
-#include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "cJSON.h"
 
-static void err(SceneErrors *e, const char *path, const char *msg) {
-    if (e->count >= MAX_ERRORS) { e->truncated = true; return; }
-    snprintf(e->items[e->count].path, MAX_ERROR_TEXT, "%s", path);
-    snprintf(e->items[e->count].message, MAX_ERROR_TEXT, "%s", msg);
-    e->count++;
+// Liga a ação `name` em `hold`. Devolve false se o nome não é uma ação.
+// `already` diz se ela já estava ligada (ação repetida no mesmo segmento).
+static bool set_action(InputState *hold, const char *name, bool *already) {
+    bool *slot = NULL;
+    if (strcmp(name, "left") == 0) slot = &hold->left;
+    else if (strcmp(name, "right") == 0) slot = &hold->right;
+    else if (strcmp(name, "up") == 0) slot = &hold->up;
+    else if (strcmp(name, "down") == 0) slot = &hold->down;
+    if (slot == NULL) return false;
+    *already = *slot;
+    *slot = true;
+    return true;
 }
 
-static char *read_all(const char *path) {
-    FILE *f = fopen(path, "rb");
-    if (f == NULL) return NULL;
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *buf = malloc((size_t)size + 1);
-    if (buf != NULL) buf[fread(buf, 1, (size_t)size, f)] = '\0';
-    fclose(f);
-    return buf;
-}
-
-static void parse_segment(const cJSON *seg, const char *path, ReplaySegment *out, SceneErrors *e) {
+static void parse_hold(const cJSON *seg, const char *path, InputState *hold, JsonErrors *e) {
     char p[MAX_ERROR_TEXT];
-    memset(out, 0, sizeof *out);
-    if (!cJSON_IsObject(seg)) { err(e, path, "esperado objeto { \"ticks\": inteiro, \"hold\": [ações] }"); return; }
-
+    jc_child_path(p, sizeof p, path, "hold");
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(seg, "hold");
+    if (list == NULL) {
+        jc_error(e, p, "missing_field", "campo obrigatório ausente; esperado array de ações, "
+                 "ex.: [\"right\"] ou []");
+        return;
+    }
+    if (!cJSON_IsArray(list)) {
+        jc_error(e, p, "wrong_type", "esperado array de ações, ex.: [\"right\"] ou [], veio %s",
+                 jc_type_name(list));
+        return;
+    }
+    int i = 0;
     const cJSON *item;
-    cJSON_ArrayForEach(item, seg) {
-        if (strcmp(item->string, "ticks") != 0 && strcmp(item->string, "hold") != 0) {
-            snprintf(p, sizeof p, "%s.%s", path, item->string);
-            err(e, p, "campo desconhecido; campos aceitos aqui: ticks, hold");
+    cJSON_ArrayForEach(item, list) {
+        char ip[MAX_ERROR_TEXT];
+        jc_index_path(ip, sizeof ip, p, i++);
+        bool already = false;
+        if (!cJSON_IsString(item)) {
+            jc_error(e, ip, "wrong_type", "esperado texto com o nome da ação, veio %s",
+                     jc_type_name(item));
+        } else if (!set_action(hold, item->valuestring, &already)) {
+            jc_error(e, ip, "unknown_action",
+                     "ação desconhecida \"%s\"; ações válidas: left, right, up, down",
+                     item->valuestring);
+        } else if (already) {
+            // Repetir não muda nada, mas costuma ser engano (ex.: queria
+            // "left" e escreveu "right" duas vezes). Melhor avisar.
+            jc_error(e, ip, "duplicate_value", "ação \"%s\" repetida neste segmento",
+                     item->valuestring);
         }
     }
-
-    const cJSON *ticks = cJSON_GetObjectItemCaseSensitive(seg, "ticks");
-    snprintf(p, sizeof p, "%s.ticks", path);
-    if (!cJSON_IsNumber(ticks) || !isfinite(ticks->valuedouble) || ticks->valuedouble < 1 ||
-        ticks->valuedouble > 1e7 || ticks->valuedouble != floor(ticks->valuedouble)) {
-        err(e, p, "esperado inteiro de 1 a 10000000");
-    } else {
-        out->ticks = (int)ticks->valuedouble;
-    }
-
-    const cJSON *hold = cJSON_GetObjectItemCaseSensitive(seg, "hold");
-    snprintf(p, sizeof p, "%s.hold", path);
-    if (!cJSON_IsArray(hold)) { err(e, p, "esperado array de ações, ex.: [\"right\"] ou []"); return; }
-    int i = 0;
-    cJSON_ArrayForEach(item, hold) {
-        char ip[MAX_ERROR_TEXT];
-        snprintf(ip, sizeof ip, "%s[%d]", p, i++);
-        const char *a = cJSON_IsString(item) ? item->valuestring : "";
-        if (strcmp(a, "left") == 0) out->hold.left = true;
-        else if (strcmp(a, "right") == 0) out->hold.right = true;
-        else if (strcmp(a, "up") == 0) out->hold.up = true;
-        else if (strcmp(a, "down") == 0) out->hold.down = true;
-        else err(e, ip, "ação desconhecida; ações válidas: left, right, up, down");
-    }
 }
 
-bool replay_load(const char *file_path, Replay *out, SceneErrors *errors) {
+static void parse_segment(const cJSON *seg, const char *path, ReplaySegment *out, JsonErrors *e) {
     memset(out, 0, sizeof *out);
-    char *text = read_all(file_path);
-    if (text == NULL) { err(errors, "$", "não foi possível abrir o arquivo"); return false; }
-    const char *end = NULL;
-    cJSON *root = cJSON_ParseWithOpts(text, &end, 1);
-    free(text);
+    if (!cJSON_IsObject(seg)) {
+        jc_error(e, path, "wrong_type",
+                 "esperado objeto { \"ticks\": inteiro, \"hold\": [ações] }, veio %s",
+                 jc_type_name(seg));
+        return;
+    }
+    static const char *const keys[] = {"ticks", "hold", NULL};
+    jc_check_keys(seg, path, keys, e);
+
+    long long ticks;
+    if (jc_read_int_range(seg, "ticks", path, true, 0, 1, MAX_SEGMENT_TICKS, &ticks, e))
+        out->ticks = (int)ticks;
+    parse_hold(seg, path, &out->hold, e);
+}
+
+bool replay_load(const char *file_path, Replay *out, JsonErrors *errors) {
+    memset(out, 0, sizeof *out);
+    memset(errors, 0, sizeof *errors);
+
+    cJSON *root = jc_parse_file(file_path, errors);
+    if (root == NULL) return false;
     if (!cJSON_IsObject(root)) {
-        err(errors, "$", "JSON inválido ou raiz não é objeto");
+        jc_error(errors, "$", "wrong_type", "esperado objeto na raiz, veio %s", jc_type_name(root));
         cJSON_Delete(root);
         return false;
     }
 
-    const cJSON *key;
-    cJSON_ArrayForEach(key, root) {
-        if (strcmp(key->string, "format") && strcmp(key->string, "version") &&
-            strcmp(key->string, "segments")) {
-            char p[MAX_ERROR_TEXT];
-            snprintf(p, sizeof p, "$.%s", key->string);
-            err(errors, p, "campo desconhecido; campos aceitos aqui: format, version, segments");
-        }
+    static const char *const keys[] = {"format", "version", "segments", NULL};
+    jc_check_keys(root, "$", keys, errors);
+
+    char format[64];
+    if (jc_read_string(root, "format", "$", true, "", format, sizeof format, errors) &&
+        strcmp(format, REPLAY_FORMAT_NAME) != 0) {
+        jc_error(errors, "$.format", "invalid_value", "esperado \"%s\", veio \"%s\"",
+                 REPLAY_FORMAT_NAME, format);
     }
-    const cJSON *format = cJSON_GetObjectItemCaseSensitive(root, "format");
-    if (!cJSON_IsString(format) || strcmp(format->valuestring, "engine-inputs") != 0)
-        err(errors, "$.format", "esperado \"engine-inputs\"");
-    const cJSON *version = cJSON_GetObjectItemCaseSensitive(root, "version");
-    if (!cJSON_IsNumber(version) || version->valuedouble != 1)
-        err(errors, "$.version", "esperado 1");
+    long long version;
+    jc_read_int_range(root, "version", "$", true, 0, REPLAY_FORMAT_VERSION, REPLAY_FORMAT_VERSION,
+                      &version, errors);
 
     const cJSON *segs = cJSON_GetObjectItemCaseSensitive(root, "segments");
-    if (!cJSON_IsArray(segs)) {
-        err(errors, "$.segments", "esperado array de segmentos");
+    if (segs == NULL) {
+        jc_error(errors, "$.segments", "missing_field",
+                 "campo obrigatório ausente; esperado array de segmentos");
+    } else if (!cJSON_IsArray(segs)) {
+        jc_error(errors, "$.segments", "wrong_type", "esperado array de segmentos, veio %s",
+                 jc_type_name(segs));
     } else if (cJSON_GetArraySize(segs) > MAX_SEGMENTS) {
-        err(errors, "$.segments", "segmentos demais (máximo 4096)");
+        jc_error(errors, "$.segments", "too_many", "segmentos demais (máximo %d)", MAX_SEGMENTS);
     } else {
         const cJSON *seg;
         cJSON_ArrayForEach(seg, segs) {
             char p[MAX_ERROR_TEXT];
-            snprintf(p, sizeof p, "$.segments[%d]", out->count);
+            jc_index_path(p, sizeof p, "$.segments", out->count);
             parse_segment(seg, p, &out->segments[out->count], errors);
             out->count++;
         }
@@ -112,7 +124,7 @@ bool replay_load(const char *file_path, Replay *out, SceneErrors *errors) {
     return errors->count == 0;
 }
 
-InputState replay_input_at(const Replay *r, long tick) {
+InputState replay_input_at(const Replay *r, long long tick) {
     for (int i = 0; i < r->count; i++) {
         if (tick < r->segments[i].ticks) return r->segments[i].hold;
         tick -= r->segments[i].ticks;

@@ -10,6 +10,8 @@
 
 #include <stdbool.h>
 
+#include "json_check.h"
+
 #define SCENE_FORMAT_NAME "engine-scene"
 #define SCENE_FORMAT_VERSION 1
 
@@ -18,8 +20,6 @@
 #define MAX_NAME 64
 #define MAX_PATH_LEN 256
 #define MAX_TITLE 128
-#define MAX_ERRORS 32
-#define MAX_ERROR_TEXT 256
 
 typedef struct {
     unsigned char r, g, b, a;
@@ -57,29 +57,10 @@ typedef struct {
     Entity entities[MAX_ENTITIES];
 } Scene;
 
-// Um erro de validação: onde (caminho JSON) e o quê.
-typedef struct {
-    char path[MAX_ERROR_TEXT];
-    char message[MAX_ERROR_TEXT];
-} SceneError;
-
-typedef struct {
-    int count;
-    bool truncated;            // true se houve mais erros do que cabem na lista
-    SceneError items[MAX_ERRORS];
-} SceneErrors;
-
-// Lê e valida o arquivo. Devolve true se a cena está correta.
-// Em caso de falha, `errors` tem a lista de problemas encontrados.
-bool scene_load(const char *file_path, Scene *out, SceneErrors *errors);
-
-// Imprime o resultado da validação como UM documento JSON em stdout:
-//   {"ok":false,"file":"...","errors":[{"path":"...","message":"..."}, ...]}
-// Fácil de ler por pessoas e de interpretar por programas.
-void scene_print_errors(const char *file_path, const SceneErrors *errors);
-
-// Escreve `s` como string JSON (com aspas e escapes) em `f`.
-#include <stdio.h>
-void json_write_string(FILE *f, const char *s);
+// Lê e valida o arquivo ("-" lê da entrada padrão; nesse caso caminhos de
+// imagem relativos valem a partir da pasta atual). Devolve true se a cena
+// está correta. Em caso de falha, `errors` tem a lista de problemas, que
+// jc_print_errors (json_check.h) imprime como JSON.
+bool scene_load(const char *file_path, Scene *out, JsonErrors *errors);
 
 #endif

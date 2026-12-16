@@ -14,14 +14,15 @@
 //       { "ticks": 20, "hold": ["up", "left"] }
 //     ]
 //   }
-// Ações válidas: "left", "right", "up", "down". Depois do último segmento,
-// nenhuma ação fica apertada.
+// Ações válidas: "left", "right", "up", "down", cada uma no máximo uma vez
+// por segmento. Depois do último segmento, nenhuma ação fica apertada.
+// As chaves e os erros seguem as mesmas regras da cena (json_check.h).
 #ifndef REPLAY_H
 #define REPLAY_H
 
 #include <stdbool.h>
 
-#include "scene.h"
+#include "json_check.h"
 
 #define MAX_SEGMENTS 4096
 
@@ -39,10 +40,15 @@ typedef struct {
     ReplaySegment segments[MAX_SEGMENTS];
 } Replay;
 
-// Lê e valida o arquivo de entradas. Os erros usam o mesmo formato da cena.
-bool replay_load(const char *file_path, Replay *out, SceneErrors *errors);
+#define REPLAY_FORMAT_NAME "engine-inputs"
+#define REPLAY_FORMAT_VERSION 1
+#define MAX_SEGMENT_TICKS 10000000
+
+// Lê e valida o arquivo de entradas ("-" lê da entrada padrão).
+// Os erros usam o mesmo formato da cena.
+bool replay_load(const char *file_path, Replay *out, JsonErrors *errors);
 
 // Entrada do passo número `tick` (começando em 0).
-InputState replay_input_at(const Replay *r, long tick);
+InputState replay_input_at(const Replay *r, long long tick);
 
 #endif

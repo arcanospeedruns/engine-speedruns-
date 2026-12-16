@@ -1,1 +1,2 @@
-"path":"\$\.window\.width","message":"valor 1e\+20 fora do intervalo
+"path":"\$\.window\.width","code":"out_of_range"
+valor 1e\+20 fora do intervalo

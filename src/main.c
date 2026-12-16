@@ -14,18 +14,27 @@
 //   engine [cena.json] [--check] [--frames N] [--inputs entradas.json]
 //          [--screenshot quadro.png] [--dump-state estado.json]
 //
+//   cena.json      arquivo da cena; "-" lê da entrada padrão.
 //   --check        só valida a cena e sai (código 0 = ok, 1 = erro). Não abre janela.
-//   --frames N     roda N passos e termina. Cada quadro avança exatamente um
-//                  passo, sem depender do relógio (determinístico). Sem
+//   --frames N     roda N passos (1 a 100000000) e termina. Cada quadro avança
+//                  exatamente um passo, sem depender do relógio (determinístico). Sem
 //                  --screenshot, nem abre janela: roda "sem tela" (headless).
-//   --inputs F     usa as entradas gravadas em F em vez do teclado (ver replay.h).
-//   --screenshot F com --frames, salva uma imagem do último quadro.
+//   --inputs F     usa as entradas gravadas em F em vez do teclado (ver replay.h);
+//                  com --check, valida também esse arquivo.
+//   --screenshot F com --frames, abre janela e salva uma imagem do último quadro.
 //   --dump-state F com --frames, salva o estado final das entidades em JSON
 //                  ("-" escreve na saída padrão).
+//
+// Códigos de saída: 0 = ok, 1 = erro na cena/entradas/arquivos (detalhes em
+// JSON na saída padrão), 2 = erro de uso na linha de comando (texto em stderr).
+// Cada opção só pode aparecer uma vez.
+#include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "json_check.h"
 #include "raylib.h"
 #include "replay.h"
 #include "rlgl.h"
@@ -42,6 +51,9 @@
 // passos de uma vez — isso é a "espiral da morte" do loop de tempo fixo.
 #define MAX_FRAME_TIME 0.25
 
+// Limite de --frames: 100 milhões de passos (~19 dias de jogo a 60/s).
+#define MAX_FRAMES 100000000LL
+
 // Tudo o que o loop precisa, num lugar só (no navegador o loop é uma
 // função chamada pelo browser, então o estado não pode viver na pilha).
 typedef struct {
@@ -49,16 +61,17 @@ typedef struct {
     Texture2D textures[MAX_SPRITES];
     float step;            // duração de um passo, em segundos (1 / tick_rate)
     double accumulator;    // tempo real acumulado ainda não simulado
-    long ticks;            // passos simulados desde o início
-    long frame_limit;      // 0 = sem limite (modo interativo)
+    long long ticks;       // passos simulados desde o início
+    long long frame_limit; // 0 = sem limite (modo interativo)
     bool headless;         // true = sem janela
     const Replay *replay;  // NULL = usa o teclado
     const char *screenshot_path;
+    bool screenshot_failed;
 } Engine;
 
 static Engine engine;
 static Replay replay;          // grande demais para a pilha
-static SceneErrors errors;
+static JsonErrors errors;
 
 // ---------------------------------------------------------------------------
 // Entrada. A simulação só enxerga InputState, nunca o teclado diretamente:
@@ -134,11 +147,23 @@ static void draw(const Scene *s, const Texture2D *textures) {
 // interpretar uma imagem.
 // ---------------------------------------------------------------------------
 
+// Falha ao gravar um arquivo de saída: erro no mesmo formato JSON da cena.
+static void print_write_error(const char *path, const char *what) {
+    JsonErrors e = {0};
+    jc_error(&e, "$", "file_write_failed", "não foi possível gravar %s em %s", what, path);
+    jc_print_errors(path, &e);
+}
+
 #if !defined(PLATFORM_WEB)
+// Devolve false (e imprime o erro) se não conseguiu gravar o arquivo.
 static bool dump_state(const Engine *g, const char *path) {
-    FILE *f = strcmp(path, "-") == 0 ? stdout : fopen(path, "w");
-    if (f == NULL) return false;
-    fprintf(f, "{\"tick\":%ld,\"time\":%.9g,\"entities\":[", g->ticks,
+    bool to_stdout = strcmp(path, "-") == 0;
+    FILE *f = to_stdout ? stdout : fopen(path, "w");
+    if (f == NULL) {
+        print_write_error(path, "o estado");
+        return false;
+    }
+    fprintf(f, "{\"tick\":%lld,\"time\":%.9g,\"entities\":[", g->ticks,
             (double)g->ticks / g->scene.tick_rate);
     for (int i = 0; i < g->scene.entity_count; i++) {
         const Entity *e = &g->scene.entities[i];
@@ -149,21 +174,22 @@ static bool dump_state(const Engine *g, const char *path) {
                 (double)e->x, (double)e->y, (double)e->vx, (double)e->vy, (double)e->rotation);
     }
     fputs("\n]}\n", f);
-    if (f != stdout) fclose(f);
-    return true;
+    // Disco cheio e afins só aparecem aqui, no fflush/fclose.
+    bool ok = fflush(f) == 0 && !ferror(f);
+    if (!to_stdout && fclose(f) != 0) ok = false;
+    if (!ok) print_write_error(path, "o estado");
+    return ok;
 }
 #endif
 
-static void save_screenshot(const char *path) {
+static bool save_screenshot(const char *path) {
     // Lê o quadro ainda no buffer de desenho, antes da troca de buffers.
     rlDrawRenderBatchActive();  // garante que tudo já foi enviado para a GPU
     Image shot = LoadImageFromScreen();
-    if (!ExportImage(shot, path)) {
-        fputs("{\"ok\":false,\"error\":\"screenshot\",\"file\":", stderr);
-        json_write_string(stderr, path);
-        fputs("}\n", stderr);
-    }
+    bool ok = ExportImage(shot, path);
+    if (!ok) print_write_error(path, "a imagem");
     UnloadImage(shot);
+    return ok;
 }
 
 // ---------------------------------------------------------------------------
@@ -190,58 +216,102 @@ static void frame(void) {
     BeginDrawing();
     draw(&g->scene, g->textures);
     bool last_frame = g->frame_limit > 0 && g->ticks >= g->frame_limit;
-    if (last_frame && g->screenshot_path != NULL) save_screenshot(g->screenshot_path);
+    if (last_frame && g->screenshot_path != NULL && !save_screenshot(g->screenshot_path))
+        g->screenshot_failed = true;
     EndDrawing();
 }
 
 // ---------------------------------------------------------------------------
 
-static void usage(void) {
-    fprintf(stderr,
-            "uso: engine [cena.json] [--check] [--frames N] [--inputs entradas.json]\n"
-            "            [--screenshot quadro.png] [--dump-state estado.json|-]\n");
+// A raylib escreve seus avisos em stdout, o que misturaria texto solto no
+// JSON da resposta. Mandamos esses avisos para stderr.
+static void log_to_stderr(int level, const char *fmt, va_list args) {
+    const char *name = level >= LOG_ERROR ? "ERRO" : level >= LOG_WARNING ? "AVISO" : "INFO";
+    fprintf(stderr, "raylib %s: ", name);
+    vfprintf(stderr, fmt, args);
+    fputc('\n', stderr);
+}
+
+// Erro de uso: explica o problema em stderr e devolve o código de saída 2.
+static int usage_error(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    fputs("erro: ", stderr);
+    vfprintf(stderr, fmt, args);
+    va_end(args);
+    fputs("\n"
+          "uso: engine [cena.json|-] [--check] [--frames N] [--inputs entradas.json]\n"
+          "            [--screenshot quadro.png] [--dump-state estado.json|-]\n", stderr);
+    return 2;
+}
+
+// Lê N de --frames: só dígitos, de 1 a MAX_FRAMES. "3abc", "", "-5" e
+// números enormes são recusados (strtoll sozinho aceitaria "3abc" como 3).
+static bool parse_frames(const char *text, long long *out) {
+    if (text[0] < '0' || text[0] > '9') return false;
+    char *end;
+    errno = 0;
+    long long n = strtoll(text, &end, 10);
+    if (errno != 0 || *end != '\0' || n < 1 || n > MAX_FRAMES) return false;
+    *out = n;
+    return true;
+}
+
+// Guarda o valor de uma opção que só pode aparecer uma vez.
+static bool set_once(const char **slot, const char *value) {
+    if (*slot != NULL) return false;
+    *slot = value;
+    return true;
 }
 
 int main(int argc, char **argv) {
-    const char *scene_path = DEFAULT_SCENE;
+    const char *scene_path = NULL;
     const char *inputs_path = NULL;
     const char *dump_path = NULL;
+    const char *frames_text = NULL;
     bool check_only = false;
     Engine *g = &engine;
 
     for (int i = 1; i < argc; i++) {
-        bool has_value = i + 1 < argc;
-        if (strcmp(argv[i], "--check") == 0) {
+        const char *arg = argv[i];
+        bool takes_value = strcmp(arg, "--frames") == 0 || strcmp(arg, "--screenshot") == 0 ||
+                           strcmp(arg, "--inputs") == 0 || strcmp(arg, "--dump-state") == 0;
+        if (takes_value) {
+            if (i + 1 >= argc) return usage_error("%s precisa de um valor", arg);
+            const char *value = argv[++i];
+            const char **slot = strcmp(arg, "--frames") == 0       ? &frames_text
+                                : strcmp(arg, "--screenshot") == 0 ? &g->screenshot_path
+                                : strcmp(arg, "--inputs") == 0     ? &inputs_path
+                                                                   : &dump_path;
+            if (!set_once(slot, value)) return usage_error("opção %s repetida", arg);
+        } else if (strcmp(arg, "--check") == 0) {
+            if (check_only) return usage_error("opção %s repetida", arg);
             check_only = true;
-        } else if (strcmp(argv[i], "--frames") == 0 && has_value) {
-            g->frame_limit = strtol(argv[++i], NULL, 10);
-            if (g->frame_limit <= 0) { usage(); return 2; }
-        } else if (strcmp(argv[i], "--screenshot") == 0 && has_value) {
-            g->screenshot_path = argv[++i];
-        } else if (strcmp(argv[i], "--inputs") == 0 && has_value) {
-            inputs_path = argv[++i];
-        } else if (strcmp(argv[i], "--dump-state") == 0 && has_value) {
-            dump_path = argv[++i];
-        } else if (argv[i][0] == '-') {
-            usage();
-            return 2;
-        } else {
-            scene_path = argv[i];
+        } else if (arg[0] == '-' && arg[1] != '\0') {  // "-" sozinho é a entrada padrão
+            return usage_error("opção desconhecida: %s", arg);
+        } else if (!set_once(&scene_path, arg)) {
+            return usage_error("mais de um arquivo de cena (%s); passe só um", arg);
         }
     }
+    if (scene_path == NULL) scene_path = DEFAULT_SCENE;
+    if (frames_text != NULL && !parse_frames(frames_text, &g->frame_limit)) {
+        return usage_error("--frames espera inteiro de 1 a %lld, veio \"%s\"", MAX_FRAMES, frames_text);
+    }
     if ((g->screenshot_path || dump_path) && g->frame_limit == 0) {
-        fprintf(stderr, "--screenshot e --dump-state precisam de --frames N\n");
-        return 2;
+        return usage_error("--screenshot e --dump-state precisam de --frames N");
+    }
+    if (strcmp(scene_path, "-") == 0 && inputs_path != NULL && strcmp(inputs_path, "-") == 0) {
+        return usage_error("cena e --inputs não podem ler os dois da entrada padrão (-)");
     }
 
     // 1. Cena (e entradas gravadas, se houver)
     if (!scene_load(scene_path, &g->scene, &errors)) {
-        scene_print_errors(scene_path, &errors);
+        jc_print_errors(scene_path, &errors);
         return 1;
     }
     if (inputs_path != NULL) {
         if (!replay_load(inputs_path, &replay, &errors)) {
-            scene_print_errors(inputs_path, &errors);
+            jc_print_errors(inputs_path, &errors);
             return 1;
         }
         g->replay = &replay;
@@ -260,24 +330,23 @@ int main(int argc, char **argv) {
     if (g->frame_limit > 0 && g->screenshot_path == NULL) {
         g->headless = true;
         while (g->ticks < g->frame_limit) step_once(g);
-        if (dump_path != NULL && !dump_state(g, dump_path)) return 1;
+        if (dump_path != NULL && !dump_state(g, dump_path)) return 1;  // erro já impresso
         return 0;
     }
 #endif
 
     // 3. Janela e imagens
     SetTraceLogLevel(LOG_WARNING);  // menos texto no terminal
+    SetTraceLogCallback(log_to_stderr);
     InitWindow(g->scene.width, g->scene.height, g->scene.title);
     for (int i = 0; i < g->scene.sprite_count; i++) {
         g->textures[i] = LoadTexture(g->scene.sprites[i].path);
         if (g->textures[i].id == 0) {
-            fputs("{\"ok\":false,\"file\":", stdout);
-            json_write_string(stdout, scene_path);
-            fputs(",\"errors\":[{\"path\":", stdout);
             char p[MAX_ERROR_TEXT];
-            snprintf(p, sizeof p, "$.sprites.%s", g->scene.sprites[i].name);
-            json_write_string(stdout, p);
-            fputs(",\"message\":\"falha ao carregar a imagem (formato não suportado?)\"}]}\n", stdout);
+            jc_child_path(p, sizeof p, "$.sprites", g->scene.sprites[i].name);
+            jc_error(&errors, p, "image_load_failed",
+                     "falha ao carregar a imagem %s (formato não suportado?)", g->scene.sprites[i].path);
+            jc_print_errors(scene_path, &errors);
             CloseWindow();
             return 1;
         }
@@ -286,6 +355,7 @@ int main(int argc, char **argv) {
     }
 
     // 4. Loop
+    int rc = 0;
 #if defined(PLATFORM_WEB)
     // No navegador quem chama o loop é o browser, uma vez por quadro de tela.
     emscripten_set_main_loop(frame, 0, 1);
@@ -293,10 +363,13 @@ int main(int argc, char **argv) {
     // No modo --frames não limitamos a velocidade: roda o mais rápido possível.
     if (g->frame_limit == 0) SetTargetFPS(60);
     while (!WindowShouldClose() && !(g->frame_limit > 0 && g->ticks >= g->frame_limit)) frame();
-    if (dump_path != NULL) dump_state(g, dump_path);
+    // Se o screenshot falhou, o erro já saiu em stdout; não imprimimos um
+    // segundo documento JSON depois dele.
+    if (g->screenshot_failed) rc = 1;
+    else if (dump_path != NULL && !dump_state(g, dump_path)) rc = 1;
 #endif
 
     for (int i = 0; i < g->scene.sprite_count; i++) UnloadTexture(g->textures[i]);
     CloseWindow();
-    return 0;
+    return rc;
 }
