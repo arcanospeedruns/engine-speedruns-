@@ -65,6 +65,7 @@ typedef struct {
 
 typedef struct {
     int count;
+    bool truncated;            // true se houve mais erros do que cabem na lista
     SceneError items[MAX_ERRORS];
 } SceneErrors;
 
@@ -72,8 +73,13 @@ typedef struct {
 // Em caso de falha, `errors` tem a lista de problemas encontrados.
 bool scene_load(const char *file_path, Scene *out, SceneErrors *errors);
 
-// Imprime os erros, um por linha, como objetos JSON — fácil de ler por
-// pessoas e fácil de interpretar por programas.
+// Imprime o resultado da validação como UM documento JSON em stdout:
+//   {"ok":false,"file":"...","errors":[{"path":"...","message":"..."}, ...]}
+// Fácil de ler por pessoas e de interpretar por programas.
 void scene_print_errors(const char *file_path, const SceneErrors *errors);
+
+// Escreve `s` como string JSON (com aspas e escapes) em `f`.
+#include <stdio.h>
+void json_write_string(FILE *f, const char *s);
 
 #endif

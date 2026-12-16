@@ -8,6 +8,7 @@
 //     primeiro, para que a correção aconteça numa rodada só.
 #include "scene.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +21,7 @@
 // ---------------------------------------------------------------------------
 
 static void add_error(SceneErrors *e, const char *path, const char *fmt, ...) {
-    if (e->count >= MAX_ERRORS) return;
+    if (e->count >= MAX_ERRORS) { e->truncated = true; return; }
     SceneError *err = &e->items[e->count++];
     snprintf(err->path, sizeof err->path, "%s", path);
     va_list args;
@@ -54,9 +55,48 @@ static const char *json_type_name(const cJSON *v) {
 // `required` diz se a ausência do campo é erro ou se vale o valor padrão.
 // ---------------------------------------------------------------------------
 
-// Confere se o objeto só tem as chaves permitidas.
+// Distância de edição entre duas palavras (quantas letras trocar, inserir
+// ou apagar). Usada para sugerir "você quis dizer position?".
+static int edit_distance(const char *a, const char *b) {
+    int la = (int)strlen(a), lb = (int)strlen(b);
+    if (la > 63 || lb > 63) return 99;
+    int prev[64], cur[64];
+    for (int j = 0; j <= lb; j++) prev[j] = j;
+    for (int i = 1; i <= la; i++) {
+        cur[0] = i;
+        for (int j = 1; j <= lb; j++) {
+            int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+            int best = prev[j - 1] + cost;
+            if (prev[j] + 1 < best) best = prev[j] + 1;
+            if (cur[j - 1] + 1 < best) best = cur[j - 1] + 1;
+            cur[j] = best;
+        }
+        memcpy(prev, cur, sizeof(int) * (size_t)(lb + 1));
+    }
+    return prev[lb];
+}
+
+// O JSON permite a mesma chave duas vezes no objeto, mas o leitor só
+// enxerga a primeira. Isso é armadilha: quem "corrige" um campo
+// acrescentando de novo no fim nunca vê a correção valer. Então é erro.
+static void check_duplicates(const cJSON *obj, const char *path, SceneErrors *e) {
+    const cJSON *item;
+    cJSON_ArrayForEach(item, obj) {
+        for (const cJSON *prev = obj->child; prev != item; prev = prev->next) {
+            if (strcmp(prev->string, item->string) == 0) {
+                char p[MAX_ERROR_TEXT];
+                child_path(p, sizeof p, path, item->string);
+                add_error(e, p, "campo repetido no mesmo objeto; deixe só uma ocorrência");
+                break;
+            }
+        }
+    }
+}
+
+// Confere se o objeto só tem as chaves permitidas (e nenhuma repetida).
 static void check_keys(const cJSON *obj, const char *path, const char *const *allowed,
                        SceneErrors *e) {
+    check_duplicates(obj, path, e);
     const cJSON *item;
     cJSON_ArrayForEach(item, obj) {
         bool ok = false;
@@ -71,13 +111,26 @@ static void check_keys(const cJSON *obj, const char *path, const char *const *al
                 strncat(list, i ? ", " : "", sizeof list - strlen(list) - 1);
                 strncat(list, allowed[i], sizeof list - strlen(list) - 1);
             }
-            add_error(e, p, "campo desconhecido; campos aceitos aqui: %s", list);
+            // Sugere o campo aceito mais parecido, se for bem parecido.
+            const char *best = NULL;
+            int best_d = 3;
+            for (int i = 0; allowed[i] != NULL; i++) {
+                int d = edit_distance(item->string, allowed[i]);
+                if (d < best_d) { best_d = d; best = allowed[i]; }
+            }
+            if (best != NULL) {
+                add_error(e, p, "campo desconhecido; você quis dizer \"%s\"? Campos aceitos aqui: %s",
+                          best, list);
+            } else {
+                add_error(e, p, "campo desconhecido; campos aceitos aqui: %s", list);
+            }
         }
     }
 }
 
+// Número com intervalo [min, max]. Rejeita infinito e NaN (ex.: 1e999).
 static bool read_number(const cJSON *obj, const char *key, const char *path, bool required,
-                        float fallback, float *out, SceneErrors *e) {
+                        float fallback, float min, float max, float *out, SceneErrors *e) {
     char p[MAX_ERROR_TEXT];
     child_path(p, sizeof p, path, key);
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
@@ -90,7 +143,12 @@ static bool read_number(const cJSON *obj, const char *key, const char *path, boo
         add_error(e, p, "esperado número, veio %s", json_type_name(v));
         return false;
     }
-    *out = (float)v->valuedouble;
+    double d = v->valuedouble;
+    if (!isfinite(d) || d < min || d > max) {
+        add_error(e, p, "valor %g fora do intervalo [%g, %g]", d, (double)min, (double)max);
+        return false;
+    }
+    *out = (float)d;
     return true;
 }
 
@@ -104,15 +162,22 @@ static bool read_int_range(const cJSON *obj, const char *key, const char *path, 
         if (required) add_error(e, p, "campo obrigatório ausente; esperado inteiro entre %d e %d", min, max);
         return !required;
     }
-    if (!cJSON_IsNumber(v) || v->valuedouble != (double)(int)v->valuedouble) {
+    if (!cJSON_IsNumber(v)) {
         add_error(e, p, "esperado inteiro, veio %s", json_type_name(v));
         return false;
     }
-    int n = (int)v->valuedouble;
-    if (n < min || n > max) {
-        add_error(e, p, "valor %d fora do intervalo [%d, %d]", n, min, max);
+    double d = v->valuedouble;
+    // Confere o intervalo ainda em double: converter 1e20 para int seria
+    // comportamento indefinido em C.
+    if (!isfinite(d) || d < min || d > max) {
+        add_error(e, p, "valor %g fora do intervalo [%d, %d]", d, min, max);
         return false;
     }
+    if (d != floor(d)) {
+        add_error(e, p, "esperado inteiro, veio %g (tem parte decimal)", d);
+        return false;
+    }
+    int n = (int)d;
     *out = n;
     return true;
 }
@@ -151,16 +216,24 @@ static bool read_numbers(const cJSON *obj, const char *key, const char *path, bo
         if (required) add_error(e, p, "campo obrigatório ausente; esperado %s", shape);
         return !required;
     }
-    if (!cJSON_IsArray(v) || cJSON_GetArraySize(v) != n) {
+    if (!cJSON_IsArray(v)) {
         add_error(e, p, "esperado %s, veio %s", shape, json_type_name(v));
+        return false;
+    }
+    if (cJSON_GetArraySize(v) != n) {
+        add_error(e, p, "esperado %s, veio array com %d itens", shape, cJSON_GetArraySize(v));
         return false;
     }
     for (int i = 0; i < n; i++) {
         const cJSON *item = cJSON_GetArrayItem(v, i);
-        if (!cJSON_IsNumber(item)) {
+        if (!cJSON_IsNumber(item) || !isfinite(item->valuedouble) ||
+            fabs(item->valuedouble) > 1e7) {
             char ip[MAX_ERROR_TEXT];
             index_path(ip, sizeof ip, p, i);
-            add_error(e, ip, "esperado número, veio %s", json_type_name(item));
+            if (cJSON_IsNumber(item))
+                add_error(e, ip, "valor %g fora do intervalo [-1e7, 1e7]", item->valuedouble);
+            else
+                add_error(e, ip, "esperado número, veio %s", json_type_name(item));
             return false;
         }
         out[i] = (float)item->valuedouble;
@@ -186,7 +259,7 @@ static bool read_color(const cJSON *obj, const char *key, const char *path,
     for (int i = 0; i < size; i++) {
         const cJSON *item = cJSON_GetArrayItem(v, i);
         double d = cJSON_IsNumber(item) ? item->valuedouble : -1;
-        if (d < 0 || d > 255 || d != (double)(int)d) {
+        if (d < 0 || d > 255 || d != floor(d)) {
             char ip[MAX_ERROR_TEXT];
             index_path(ip, sizeof ip, p, i);
             add_error(e, ip, "esperado inteiro de 0 a 255");
@@ -216,17 +289,25 @@ static char *read_file(const char *path) {
     return buf;
 }
 
+// "Existe e dá para ler". Ler 1 byte também descarta diretórios, que em
+// alguns sistemas o fopen aceita abrir.
 static bool file_exists(const char *path) {
     FILE *f = fopen(path, "rb");
     if (f == NULL) return false;
+    char byte;
+    bool ok = fread(&byte, 1, 1, f) == 1;
     fclose(f);
-    return true;
+    return ok;
 }
 
 // Caminhos de imagem são relativos à pasta onde está o arquivo da cena.
+// Aceita "/" e "\\" (Windows) como separador.
 static void resolve_path(char *out, size_t n, const char *scene_file, const char *rel) {
-    if (rel[0] == '/') { snprintf(out, n, "%s", rel); return; }
+    bool absolute = rel[0] == '/' || rel[0] == '\\' || (rel[0] && rel[1] == ':');
+    if (absolute) { snprintf(out, n, "%s", rel); return; }
     const char *slash = strrchr(scene_file, '/');
+    const char *back = strrchr(scene_file, '\\');
+    if (back != NULL && (slash == NULL || back > slash)) slash = back;
     if (slash == NULL) { snprintf(out, n, "%s", rel); return; }
     int dir_len = (int)(slash - scene_file);
     snprintf(out, n, "%.*s/%s", dir_len, scene_file, rel);
@@ -269,10 +350,15 @@ static void parse_sprites(const cJSON *root, const char *scene_file, Scene *s, S
                   json_type_name(sprites));
         return;
     }
+    check_duplicates(sprites, path, e);
     const cJSON *item;
     cJSON_ArrayForEach(item, sprites) {
         char p[MAX_ERROR_TEXT];
         child_path(p, sizeof p, path, item->string);
+        if (item->string[0] == '\0') {
+            add_error(e, p, "nome de sprite vazio");
+            continue;
+        }
         if (s->sprite_count >= MAX_SPRITES) {
             add_error(e, p, "sprites demais (máximo %d)", MAX_SPRITES);
             return;
@@ -310,7 +396,11 @@ static void parse_entity(const cJSON *obj, const char *path, Scene *s, Entity *e
                                        "rotation", "tint", "input", NULL};
     check_keys(obj, path, keys, e);
 
-    read_string(obj, "id", path, true, "", ent->id, sizeof ent->id, e);
+    if (read_string(obj, "id", path, true, "", ent->id, sizeof ent->id, e) && ent->id[0] == '\0') {
+        char p[MAX_ERROR_TEXT];
+        child_path(p, sizeof p, path, "id");
+        add_error(e, p, "id vazio; use um nome como \"jogador\"");
+    }
 
     char sprite_name[MAX_NAME];
     if (read_string(obj, "sprite", path, true, "", sprite_name, sizeof sprite_name, e)) {
@@ -329,8 +419,8 @@ static void parse_entity(const cJSON *obj, const char *path, Scene *s, Entity *e
     ent->x = pos[0]; ent->y = pos[1];
     ent->vx = vel[0]; ent->vy = vel[1];
 
-    read_number(obj, "scale", path, false, 1.0f, &ent->scale, e);
-    read_number(obj, "rotation", path, false, 0.0f, &ent->rotation, e);
+    read_number(obj, "scale", path, false, 1.0f, 0.001f, 1000.0f, &ent->scale, e);
+    read_number(obj, "rotation", path, false, 0.0f, -360000.0f, 360000.0f, &ent->rotation, e);
     read_color(obj, "tint", path, (SceneColor){255, 255, 255, 255}, &ent->tint, e);
 
     // "input": { "speed": 200 } — liga o controle pelo teclado (setas ou WASD).
@@ -344,7 +434,7 @@ static void parse_entity(const cJSON *obj, const char *path, Scene *s, Entity *e
         } else {
             static const char *const input_keys[] = {"speed", NULL};
             check_keys(input, p, input_keys, e);
-            ent->has_input = read_number(input, "speed", p, true, 0, &ent->input_speed, e);
+            ent->has_input = read_number(input, "speed", p, true, 0, 0.0f, 1e6f, &ent->input_speed, e);
         }
     }
 }
@@ -400,10 +490,12 @@ bool scene_load(const char *file_path, Scene *out, SceneErrors *errors) {
         return false;
     }
 
-    cJSON *root = cJSON_Parse(text);
+    // require_null_terminated = 1: texto sobrando depois do JSON é erro.
+    const char *end = NULL;
+    cJSON *root = cJSON_ParseWithOpts(text, &end, 1);
     if (root == NULL) {
         int line, col;
-        line_col(text, cJSON_GetErrorPtr(), &line, &col);
+        line_col(text, end ? end : cJSON_GetErrorPtr(), &line, &col);
         add_error(errors, "$", "JSON inválido perto da linha %d, coluna %d", line, col);
         free(text);
         return false;
@@ -441,7 +533,7 @@ bool scene_load(const char *file_path, Scene *out, SceneErrors *errors) {
 }
 
 // Escreve texto como string JSON (com aspas e escapes).
-static void print_json_string(FILE *f, const char *s) {
+void json_write_string(FILE *f, const char *s) {
     fputc('"', f);
     for (; *s; s++) {
         unsigned char c = (unsigned char)*s;
@@ -454,17 +546,15 @@ static void print_json_string(FILE *f, const char *s) {
 }
 
 void scene_print_errors(const char *file_path, const SceneErrors *errors) {
+    fputs("{\"ok\":false,\"file\":", stdout);
+    json_write_string(stdout, file_path);
+    fputs(",\"errors\":[", stdout);
     for (int i = 0; i < errors->count; i++) {
-        fputs("{\"error\":\"scene\",\"file\":", stderr);
-        print_json_string(stderr, file_path);
-        fputs(",\"path\":", stderr);
-        print_json_string(stderr, errors->items[i].path);
-        fputs(",\"message\":", stderr);
-        print_json_string(stderr, errors->items[i].message);
-        fputs("}\n", stderr);
+        fputs(i ? ",\n  {\"path\":" : "\n  {\"path\":", stdout);
+        json_write_string(stdout, errors->items[i].path);
+        fputs(",\"message\":", stdout);
+        json_write_string(stdout, errors->items[i].message);
+        fputs("}", stdout);
     }
-    if (errors->count >= MAX_ERRORS) {
-        fprintf(stderr, "{\"error\":\"scene\",\"message\":\"mais erros omitidos (limite %d)\"}\n",
-                MAX_ERRORS);
-    }
+    fprintf(stdout, "\n],\"truncated\":%s}\n", errors->truncated ? "true" : "false");
 }

@@ -62,12 +62,17 @@ Objeto em que cada chave é o nome do sprite e o valor é o caminho do arquivo
 
 ## Erros
 
-Cada erro sai numa linha, em JSON, na saída de erro (stderr):
+A resposta da engine é um único documento JSON na saída padrão (stdout):
 
 ```json
-{"error":"scene","file":"cena.json","path":"$.entities[0].positon","message":"campo desconhecido; campos aceitos aqui: id, sprite, position, velocity, scale, rotation, tint, input"}
+{"ok":false,"file":"cena.json","errors":[
+  {"path":"$.entities[0].positon","message":"campo desconhecido; você quis dizer \"position\"? Campos aceitos aqui: id, sprite, position, velocity, scale, rotation, tint, input"}
+],"truncated":false}
 ```
 
 - `path` aponta exatamente o campo com problema (`$` é a raiz).
-- Todos os erros aparecem de uma vez, não só o primeiro.
+- Todos os erros aparecem de uma vez, não só o primeiro (até 32; `truncated` avisa se houve mais).
+- Chave repetida no mesmo objeto é erro (o JSON aceitaria, mas só a primeira valeria).
+- Números infinitos ou fora da faixa de cada campo são erro.
+- Texto depois do fim do JSON é erro.
 - `engine cena.json --check` valida sem abrir janela: código de saída 0 = ok, 1 = erro.
