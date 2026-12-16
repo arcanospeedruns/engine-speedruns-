@@ -1,0 +1,8 @@
+{
+  "format": "engine-inputs",
+  "version": 1,
+  "segments": [
+    { "ticks": 2, "hold": ["lancar"] },
+    { "ticks": 60, "hold": ["direita"] }
+  ]
+}

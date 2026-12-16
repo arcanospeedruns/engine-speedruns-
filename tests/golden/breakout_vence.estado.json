@@ -1,0 +1,8 @@
+{"format":"engine-state","version":2,"tick":9400,"time":156.666667,"scene_tick":9400,"state":"vitoria","state_tick":6,"vars":{"pontos":400,"vidas":3},"entities":[
+  {"id":"placar","position":[400,18],"velocity":[0,0],"layer":2,"tags":[],"text":{"value":"pontos 400   vidas 3","size":20,"color":[210,210,230,255]}},
+  {"id":"titulo","position":[400,300],"velocity":[0,0],"layer":2,"tags":[],"text":{"value":"BREAKOUT - espaço para começar","size":28,"color":[120,200,255,255]},"active":false},
+  {"id":"derrota","position":[400,300],"velocity":[0,0],"layer":2,"tags":[],"text":{"value":"FIM DE JOGO - R reinicia","size":32,"color":[255,90,90,255]},"active":false},
+  {"id":"vitoria","position":[400,300],"velocity":[0,0],"layer":2,"tags":[],"text":{"value":"VOCÊ VENCEU! 400 pontos - R reinicia","size":32,"color":[120,255,140,255]}},
+  {"id":"raquete","position":[36,470],"velocity":[-420,0],"layer":0,"tags":["raquete"],"shape":{"rect":[100,14],"color":[120,180,255,255]},"collider":{"box":[100,14]},"behaviors":["axis_move"]},
+  {"id":"bola","position":[81.197319,42],"velocity":[0,0],"layer":0,"tags":["bola"],"shape":{"circle":7,"color":[255,255,255,255]},"collider":{"box":[14,14]},"behaviors":["bounce_window"]}
+],"runtime_errors":[]}

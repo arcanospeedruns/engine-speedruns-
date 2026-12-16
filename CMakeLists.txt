@@ -87,6 +87,8 @@ if(NOT EMSCRIPTEN)
     set(EXEMPLO ${CMAKE_SOURCE_DIR}/scenes/exemplo.json)
     set(PONG ${CMAKE_SOURCE_DIR}/scenes/pong.json)
     set(NAVE ${CMAKE_SOURCE_DIR}/scenes/nave.json)
+    set(SNAKE ${CMAKE_SOURCE_DIR}/scenes/snake.json)
+    set(BREAKOUT ${CMAKE_SOURCE_DIR}/scenes/breakout.json)
 
     # engine_test(nome ARGS a b c [EXPECT_RC n] [EXPECT_FILE f] [EXPECT_REGEX r]
     #             [GOLDEN f] [STDIN f] [WORKDIR d] [TWICE])
@@ -180,6 +182,51 @@ if(NOT EMSCRIPTEN)
     engine_test(golden_nave_atira
         ARGS ${NAVE} --frames 300 --inputs ${T}/replay/nave_atira.json --dump-state -
         GOLDEN ${T}/golden/nave_atira.estado.json)
+
+    # Recursos novos (estados, timers, valores, grade...): cada cena é o
+    # snake.json com um erro de propósito, mesmo esquema de tests/invalid_v2.
+    file(GLOB INVALID_RECURSOS ${T}/invalid_recursos/*.json)
+    foreach(file ${INVALID_RECURSOS})
+        get_filename_component(name ${file} NAME_WE)
+        engine_test(invalido_recurso_${name} ARGS ${file} --check
+                    EXPECT_RC 1 EXPECT_FILE ${T}/invalid_recursos/${name}.expect)
+    endforeach()
+
+    # Snake: cauda = segmentos com "lifetime" de {"var": "tamanho", "mul": 8}.
+    # Sem ninguém mexer, a cabeça anda para a direita, come a comida (que
+    # está na mesma linha) e a cobra cresce: 4 segmentos de cauda.
+    engine_test(snake_valida ARGS ${SNAKE} --check EXPECT_REGEX "\"ok\":true")
+    engine_test(snake_come_e_cresce ARGS ${SNAKE} --frames 120 --dump-state -
+        EXPECT_REGEX "\"state\":\"jogo\".*\"tamanho\":4,\"pontos\":1.*\"id\":\"cauda#15\".*\"lifetime\":32")
+    engine_test(golden_snake_come_e_cresce ARGS ${SNAKE} --frames 120 --dump-state -
+        GOLDEN ${T}/golden/snake_come_e_cresce.estado.json)
+    # Depois de comer, dá a volta (baixo, esquerda, cima) e bate na própria cauda.
+    engine_test(snake_bate_em_si ARGS ${SNAKE} --frames 130 --inputs ${T}/replay/snake_bate_em_si.json --dump-state -
+        EXPECT_REGEX "\"scene_tick\":130,\"state\":\"fim\",\"state_tick\":18,")
+    # A mesma volta com a cobra curta (sem comer) não bate.
+    engine_test(snake_curta_nao_bate ARGS ${SNAKE} --frames 60 --inputs ${T}/replay/snake_curta_volta.json --dump-state -
+        EXPECT_REGEX "\"state\":\"jogo\".*\"id\":\"cabeca\",\"position\":\\[110,150\\]")
+
+    # Breakout: grade de tijolos, reflect "auto" e com ângulo, count e estados.
+    engine_test(breakout_valido ARGS ${BREAKOUT} --check EXPECT_REGEX "\"ok\":true,.*\"entities\":46")
+    engine_test(breakout_menu_espera ARGS ${BREAKOUT} --frames 300 --dump-state -
+        EXPECT_REGEX "\"state\":\"menu\".*\"id\":\"bola\",\"position\":\\[400,450\\],\"velocity\":\\[0,0\\]")
+    # Jogada gravada que zera os 40 tijolos: count("tijolo") = 0 leva à vitória.
+    engine_test(breakout_vence ARGS ${BREAKOUT} --frames 9400 --inputs ${T}/replay/breakout_vence.json --dump-state -
+        EXPECT_REGEX "\"state\":\"vitoria\",\"state_tick\":6,\"vars\":{\"pontos\":400,\"vidas\":3}")
+    engine_test(golden_breakout_vence
+        ARGS ${BREAKOUT} --frames 9400 --inputs ${T}/replay/breakout_vence.json --dump-state -
+        GOLDEN ${T}/golden/breakout_vence.estado.json)
+    engine_test(breakout_perde ARGS ${BREAKOUT} --frames 2000 --inputs ${T}/replay/breakout_perde.json --dump-state -
+        EXPECT_REGEX "\"state\":\"fim\".*\"vidas\":0")
+    engine_test(determinismo_breakout ARGS ${BREAKOUT} --frames 3000 --inputs ${T}/replay/breakout_vence.json --dump-state - TWICE)
+
+    # Timers, alvos "spawned" e {"tag"}, valores {"count"}/{"var"}, estados e lifetime.
+    engine_test(golden_timers_e_alvos ARGS ${T}/scenes/timers_e_alvos.json --frames 40 --dump-state -
+        GOLDEN ${T}/golden/timers_e_alvos.estado.json)
+
+    # Com --frames e sem --dump-state -, a resposta também é JSON.
+    engine_test(frames_responde_ok ARGS ${EXEMPLO} --frames 5 EXPECT_REGEX "^{\"ok\":true,.*\"ticks\":5}")
 
     # Limite de entidades vivas: o spawn a mais é ignorado e o estado avisa.
     engine_test(limite_de_entidades ARGS ${T}/scenes/limite_de_entidades.json --frames 1030 --dump-state -
