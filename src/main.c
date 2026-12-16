@@ -134,6 +134,7 @@ static void draw(const Scene *s, const Texture2D *textures) {
 // interpretar uma imagem.
 // ---------------------------------------------------------------------------
 
+#if !defined(PLATFORM_WEB)
 static bool dump_state(const Engine *g, const char *path) {
     FILE *f = strcmp(path, "-") == 0 ? stdout : fopen(path, "w");
     if (f == NULL) return false;
@@ -151,6 +152,7 @@ static bool dump_state(const Engine *g, const char *path) {
     if (f != stdout) fclose(f);
     return true;
 }
+#endif
 
 static void save_screenshot(const char *path) {
     // Lê o quadro ainda no buffer de desenho, antes da troca de buffers.
