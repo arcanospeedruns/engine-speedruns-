@@ -3,7 +3,8 @@
 // Fluxo:
 //   1. Lê e valida a cena JSON (scene.c). Se houver erro, imprime e sai.
 //   2. Abre a janela e carrega as imagens (a não ser no modo sem tela).
-//   3. Loop: lê a entrada, avança a simulação em passos de tempo FIXO e desenha.
+//   3. Loop: lê a entrada, avança a simulação (world.c) em passos de tempo
+//      FIXO e desenha.
 //
 // Por que tempo fixo? Se a simulação usasse o tempo real de cada quadro, o
 // resultado mudaria conforme a velocidade do computador. Com passo fixo
@@ -22,8 +23,8 @@
 //   --inputs F     usa as entradas gravadas em F em vez do teclado (ver replay.h);
 //                  com --check, valida também esse arquivo.
 //   --screenshot F com --frames, abre janela e salva uma imagem do último quadro.
-//   --dump-state F com --frames, salva o estado final das entidades em JSON
-//                  ("-" escreve na saída padrão).
+//   --dump-state F com --frames, salva o estado final (variáveis e entidades)
+//                  em JSON ("-" escreve na saída padrão).
 //
 // Códigos de saída: 0 = ok, 1 = erro na cena/entradas/arquivos (detalhes em
 // JSON na saída padrão), 2 = erro de uso na linha de comando (texto em stderr).
@@ -39,6 +40,7 @@
 #include "replay.h"
 #include "rlgl.h"
 #include "scene.h"
+#include "world.h"
 
 #if defined(PLATFORM_WEB)
 #include <emscripten/emscripten.h>
@@ -57,7 +59,8 @@
 // Tudo o que o loop precisa, num lugar só (no navegador o loop é uma
 // função chamada pelo browser, então o estado não pode viver na pilha).
 typedef struct {
-    Scene scene;
+    Scene scene;               // a cena como veio do arquivo (não muda)
+    World world;               // o jogo rodando
     Texture2D textures[MAX_SPRITES];
     float step;            // duração de um passo, em segundos (1 / tick_rate)
     double accumulator;    // tempo real acumulado ainda não simulado
@@ -74,49 +77,29 @@ static Replay replay;          // grande demais para a pilha
 static JsonErrors errors;
 
 // ---------------------------------------------------------------------------
-// Entrada. A simulação só enxerga InputState, nunca o teclado diretamente:
-// assim a mesma simulação roda com teclado ou com entradas gravadas.
+// Entrada. A simulação só enxerga as ações (um bit por ação), nunca o
+// teclado diretamente: assim a mesma simulação roda com teclado ou com
+// entradas gravadas.
 // ---------------------------------------------------------------------------
 
-static InputState read_keyboard(void) {
-    InputState in;
-    in.left  = IsKeyDown(KEY_LEFT)  || IsKeyDown(KEY_A);
-    in.right = IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D);
-    in.up    = IsKeyDown(KEY_UP)    || IsKeyDown(KEY_W);
-    in.down  = IsKeyDown(KEY_DOWN)  || IsKeyDown(KEY_S);
-    return in;
-}
-
-static InputState input_for_tick(const Engine *g) {
-    if (g->replay != NULL) return replay_input_at(g->replay, g->ticks);
-    if (g->headless) return (InputState){0};
-    return read_keyboard();
-}
-
-// ---------------------------------------------------------------------------
-// Simulação: avança o mundo exatamente `dt` segundos.
-// ---------------------------------------------------------------------------
-
-static void update(Scene *s, InputState in, float dt) {
-    for (int i = 0; i < s->entity_count; i++) {
-        Entity *e = &s->entities[i];
-
-        // Movimento constante declarado na cena.
-        e->x += e->vx * dt;
-        e->y += e->vy * dt;
-
-        // Movimento pelo teclado (ou replay), se a entidade tiver "input".
-        if (e->has_input) {
-            float dx = (float)(in.right - in.left);
-            float dy = (float)(in.down - in.up);
-            e->x += dx * e->input_speed * dt;
-            e->y += dy * e->input_speed * dt;
+static uint32_t read_keyboard(const Scene *s) {
+    uint32_t held = 0;
+    for (int i = 0; i < s->action_count; i++) {
+        for (int k = 0; k < s->actions[i].key_count; k++) {
+            if (IsKeyDown(s->actions[i].keys[k])) held |= 1u << i;
         }
     }
+    return held;
+}
+
+static uint32_t input_for_tick(const Engine *g) {
+    if (g->replay != NULL) return replay_input_at(g->replay, g->ticks);
+    if (g->headless) return 0;
+    return read_keyboard(&g->scene);
 }
 
 static void step_once(Engine *g) {
-    update(&g->scene, input_for_tick(g), g->step);
+    world_step(&g->world, &g->scene, input_for_tick(g), g->step);
     g->ticks++;
 }
 
@@ -126,11 +109,16 @@ static void step_once(Engine *g) {
 
 static Color to_color(SceneColor c) { return (Color){c.r, c.g, c.b, c.a}; }
 
-static void draw(const Scene *s, const Texture2D *textures) {
-    ClearBackground(to_color(s->background));
-    for (int i = 0; i < s->entity_count; i++) {
-        const Entity *e = &s->entities[i];
-        Texture2D tex = textures[e->sprite];
+static void draw_entity(const Engine *g, const Entity *e) {
+    // Ordem dentro da entidade: forma, imagem, texto.
+    if (e->shape == SHAPE_RECT) {
+        Rectangle r = {e->x - e->shape_w / 2, e->y - e->shape_h / 2, e->shape_w, e->shape_h};
+        DrawRectangleRec(r, to_color(e->shape_color));
+    } else if (e->shape == SHAPE_CIRCLE) {
+        DrawCircleV((Vector2){e->x, e->y}, e->radius, to_color(e->shape_color));
+    }
+    if (e->has_sprite) {
+        Texture2D tex = g->textures[e->sprite];
         float w = (float)tex.width * e->scale;
         float h = (float)tex.height * e->scale;
         // Origem no centro da imagem: a posição da entidade é o centro dela,
@@ -140,6 +128,30 @@ static void draw(const Scene *s, const Texture2D *textures) {
         Vector2 origin = {w / 2.0f, h / 2.0f};
         DrawTexturePro(tex, src, dst, origin, e->rotation, to_color(e->tint));
     }
+    if (e->has_text) {
+        char text[MAX_TEXT * 4];
+        world_text(&g->world, &g->scene, e, text, sizeof text);
+        int w = MeasureText(text, e->text_size);
+        DrawText(text, (int)e->x - w / 2, (int)e->y - e->text_size / 2, e->text_size,
+                 to_color(e->text_color));
+    }
+}
+
+static void draw(const Engine *g) {
+    ClearBackground(to_color(g->scene.background));
+    // Ordem de desenho: "layer" menor primeiro; empate fica na ordem de
+    // criação (ordenação por inserção, que é estável).
+    static int order[MAX_WORLD_ENTITIES];
+    const World *w = &g->world;
+    for (int i = 0; i < w->count; i++) {
+        int j = i;
+        while (j > 0 && w->entities[order[j - 1]].layer > w->entities[i].layer) {
+            order[j] = order[j - 1];
+            j--;
+        }
+        order[j] = i;
+    }
+    for (int i = 0; i < w->count; i++) draw_entity(g, &w->entities[order[i]]);
 }
 
 // ---------------------------------------------------------------------------
@@ -163,17 +175,7 @@ static bool dump_state(const Engine *g, const char *path) {
         print_write_error(path, "o estado");
         return false;
     }
-    fprintf(f, "{\"tick\":%lld,\"time\":%.9g,\"entities\":[", g->ticks,
-            (double)g->ticks / g->scene.tick_rate);
-    for (int i = 0; i < g->scene.entity_count; i++) {
-        const Entity *e = &g->scene.entities[i];
-        fputs(i ? ",\n  {\"id\":" : "\n  {\"id\":", f);
-        json_write_string(f, e->id);
-        // %.9g: 9 dígitos garantem que o float volta ao mesmo valor exato.
-        fprintf(f, ",\"position\":[%.9g,%.9g],\"velocity\":[%.9g,%.9g],\"rotation\":%.9g}",
-                (double)e->x, (double)e->y, (double)e->vx, (double)e->vy, (double)e->rotation);
-    }
-    fputs("\n]}\n", f);
+    world_dump(&g->world, &g->scene, f);
     // Disco cheio e afins só aparecem aqui, no fflush/fclose.
     bool ok = fflush(f) == 0 && !ferror(f);
     if (!to_stdout && fclose(f) != 0) ok = false;
@@ -214,7 +216,7 @@ static void frame(void) {
     }
 
     BeginDrawing();
-    draw(&g->scene, g->textures);
+    draw(g);
     bool last_frame = g->frame_limit > 0 && g->ticks >= g->frame_limit;
     if (last_frame && g->screenshot_path != NULL && !save_screenshot(g->screenshot_path))
         g->screenshot_failed = true;
@@ -310,7 +312,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (inputs_path != NULL) {
-        if (!replay_load(inputs_path, &replay, &errors)) {
+        if (!replay_load(inputs_path, &g->scene, &replay, &errors)) {
             jc_print_errors(inputs_path, &errors);
             return 1;
         }
@@ -319,10 +321,13 @@ int main(int argc, char **argv) {
     if (check_only) {
         fputs("{\"ok\":true,\"file\":", stdout);
         json_write_string(stdout, scene_path);
-        printf(",\"entities\":%d,\"sprites\":%d}\n", g->scene.entity_count, g->scene.sprite_count);
+        printf(",\"version\":%d,\"entities\":%d,\"sprites\":%d,\"prefabs\":%d,\"rules\":%d}\n",
+               g->scene.version, g->scene.entity_count, g->scene.sprite_count,
+               g->scene.prefab_count, g->scene.rule_count);
         return 0;
     }
     g->step = 1.0f / (float)g->scene.tick_rate;
+    world_init(&g->world, &g->scene);
 
     // 2. Sem tela: só simulação, nenhuma janela nem GPU. É o modo mais
     //    rápido para testes automáticos e para a IA conferir o resultado.

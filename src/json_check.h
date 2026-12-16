@@ -24,11 +24,12 @@
 #define MAX_ERRORS 32
 #define MAX_ERROR_TEXT 256
 #define MAX_ERROR_CODE 32
+#define MAX_ERROR_MESSAGE 512
 
 typedef struct {
     char path[MAX_ERROR_TEXT];
     char code[MAX_ERROR_CODE];
-    char message[MAX_ERROR_TEXT];
+    char message[MAX_ERROR_MESSAGE];
 } JsonError;
 
 typedef struct {
@@ -60,6 +61,19 @@ void jc_check_duplicates(const cJSON *obj, const char *path, JsonErrors *e);
 // (terminada em NULL). Sugere a chave aceita mais parecida.
 void jc_check_keys(const cJSON *obj, const char *path, const char *const *allowed, JsonErrors *e);
 
+// Nome de `names` (n itens) mais parecido com `word`, ou NULL se nenhum é
+// parecido o bastante (até 2 letras de diferença).
+const char *jc_closest(const char *word, const char *const *names, int n);
+
+// Junta `names` em "a, b, c" (cortado se não couber em `size`).
+void jc_join(char *out, size_t size, const char *const *names, int n);
+
+// Erro unknown_reference padronizado, com sugestão e lista de opções:
+//   tag "bal" não existe (declarada em tags de entidades/prefabs); você quis dizer "ball"? Opções: ball, paddle
+// `what` diz o tipo da coisa ("tag", "variável"...) e `where` onde ela se declara.
+void jc_unknown_reference(JsonErrors *e, const char *path, const char *what, const char *name,
+                          const char *where, const char *const *names, int n);
+
 // Leitores de campo. `required` diz se a ausência é erro (missing_field)
 // ou se vale o `fallback`. Devolvem true se o valor em `out` é válido.
 
@@ -75,6 +89,10 @@ bool jc_read_int_range(const cJSON *obj, const char *key, const char *path, bool
 // Texto que cabe em `out_size` bytes (contando o '\0').
 bool jc_read_string(const cJSON *obj, const char *key, const char *path, bool required,
                     const char *fallback, char *out, size_t out_size, JsonErrors *e);
+
+// Booleano (true/false).
+bool jc_read_bool(const cJSON *obj, const char *key, const char *path, bool required,
+                  bool fallback, bool *out, JsonErrors *e);
 
 // Array de exatamente `n` números em [-limit, limit]. `shape` descreve o
 // formato na mensagem de erro, ex.: "[x, y]".

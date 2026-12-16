@@ -10,57 +10,58 @@
 
 #include "cJSON.h"
 
-// Liga a ação `name` em `hold`. Devolve false se o nome não é uma ação.
-// `already` diz se ela já estava ligada (ação repetida no mesmo segmento).
-static bool set_action(InputState *hold, const char *name, bool *already) {
-    bool *slot = NULL;
-    if (strcmp(name, "left") == 0) slot = &hold->left;
-    else if (strcmp(name, "right") == 0) slot = &hold->right;
-    else if (strcmp(name, "up") == 0) slot = &hold->up;
-    else if (strcmp(name, "down") == 0) slot = &hold->down;
-    if (slot == NULL) return false;
-    *already = *slot;
-    *slot = true;
-    return true;
-}
-
-static void parse_hold(const cJSON *seg, const char *path, InputState *hold, JsonErrors *e) {
+static void parse_hold(const cJSON *seg, const char *path, const Scene *scene, uint32_t *hold,
+                       JsonErrors *e) {
     char p[MAX_ERROR_TEXT];
     jc_child_path(p, sizeof p, path, "hold");
     const cJSON *list = cJSON_GetObjectItemCaseSensitive(seg, "hold");
     if (list == NULL) {
         jc_error(e, p, "missing_field", "campo obrigatório ausente; esperado array de ações, "
-                 "ex.: [\"right\"] ou []");
+                 "ex.: [\"%s\"] ou []", scene->action_count ? scene->actions[0].name : "acao");
         return;
     }
     if (!cJSON_IsArray(list)) {
-        jc_error(e, p, "wrong_type", "esperado array de ações, ex.: [\"right\"] ou [], veio %s",
-                 jc_type_name(list));
+        jc_error(e, p, "wrong_type", "esperado array de ações, ex.: [\"%s\"] ou [], veio %s",
+                 scene->action_count ? scene->actions[0].name : "acao", jc_type_name(list));
         return;
     }
+    const char *names[MAX_ACTIONS];
+    for (int i = 0; i < scene->action_count; i++) names[i] = scene->actions[i].name;
+    char valid[MAX_ERROR_TEXT];
+    jc_join(valid, sizeof valid, names, scene->action_count);
+
     int i = 0;
     const cJSON *item;
     cJSON_ArrayForEach(item, list) {
         char ip[MAX_ERROR_TEXT];
         jc_index_path(ip, sizeof ip, p, i++);
-        bool already = false;
         if (!cJSON_IsString(item)) {
             jc_error(e, ip, "wrong_type", "esperado texto com o nome da ação, veio %s",
                      jc_type_name(item));
-        } else if (!set_action(hold, item->valuestring, &already)) {
-            jc_error(e, ip, "unknown_action",
-                     "ação desconhecida \"%s\"; ações válidas: left, right, up, down",
-                     item->valuestring);
-        } else if (already) {
+            continue;
+        }
+        int a = scene_find_action(scene, item->valuestring);
+        if (a < 0) {
+            const char *best = jc_closest(item->valuestring, names, scene->action_count);
+            if (best != NULL) {
+                jc_error(e, ip, "unknown_action", "ação desconhecida \"%s\"; você quis dizer "
+                         "\"%s\"? ações válidas: %s", item->valuestring, best, valid);
+            } else {
+                jc_error(e, ip, "unknown_action", "ação desconhecida \"%s\"; ações válidas: %s",
+                         item->valuestring, valid);
+            }
+        } else if (*hold & (1u << a)) {
             // Repetir não muda nada, mas costuma ser engano (ex.: queria
             // "left" e escreveu "right" duas vezes). Melhor avisar.
             jc_error(e, ip, "duplicate_value", "ação \"%s\" repetida neste segmento",
                      item->valuestring);
         }
+        if (a >= 0) *hold |= 1u << a;
     }
 }
 
-static void parse_segment(const cJSON *seg, const char *path, ReplaySegment *out, JsonErrors *e) {
+static void parse_segment(const cJSON *seg, const char *path, const Scene *scene, ReplaySegment *out,
+                          JsonErrors *e) {
     memset(out, 0, sizeof *out);
     if (!cJSON_IsObject(seg)) {
         jc_error(e, path, "wrong_type",
@@ -74,10 +75,10 @@ static void parse_segment(const cJSON *seg, const char *path, ReplaySegment *out
     long long ticks;
     if (jc_read_int_range(seg, "ticks", path, true, 0, 1, MAX_SEGMENT_TICKS, &ticks, e))
         out->ticks = (int)ticks;
-    parse_hold(seg, path, &out->hold, e);
+    parse_hold(seg, path, scene, &out->hold, e);
 }
 
-bool replay_load(const char *file_path, Replay *out, JsonErrors *errors) {
+bool replay_load(const char *file_path, const Scene *scene, Replay *out, JsonErrors *errors) {
     memset(out, 0, sizeof *out);
     memset(errors, 0, sizeof *errors);
 
@@ -116,7 +117,7 @@ bool replay_load(const char *file_path, Replay *out, JsonErrors *errors) {
         cJSON_ArrayForEach(seg, segs) {
             char p[MAX_ERROR_TEXT];
             jc_index_path(p, sizeof p, "$.segments", out->count);
-            parse_segment(seg, p, &out->segments[out->count], errors);
+            parse_segment(seg, p, scene, &out->segments[out->count], errors);
             out->count++;
         }
     }
@@ -124,10 +125,10 @@ bool replay_load(const char *file_path, Replay *out, JsonErrors *errors) {
     return errors->count == 0;
 }
 
-InputState replay_input_at(const Replay *r, long long tick) {
+uint32_t replay_input_at(const Replay *r, long long tick) {
     for (int i = 0; i < r->count; i++) {
         if (tick < r->segments[i].ticks) return r->segments[i].hold;
         tick -= r->segments[i].ticks;
     }
-    return (InputState){0};
+    return 0;
 }

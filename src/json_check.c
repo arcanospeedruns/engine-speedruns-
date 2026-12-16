@@ -163,31 +163,61 @@ void jc_check_duplicates(const cJSON *obj, const char *path, JsonErrors *e) {
     }
 }
 
+const char *jc_closest(const char *word, const char *const *names, int n) {
+    const char *best = NULL;
+    int best_d = 3;
+    for (int i = 0; i < n; i++) {
+        int d = edit_distance(word, names[i]);
+        if (d < best_d) { best_d = d; best = names[i]; }
+    }
+    return best;
+}
+
+void jc_join(char *out, size_t size, const char *const *names, int n) {
+    out[0] = '\0';
+    for (int i = 0; i < n; i++) {
+        strncat(out, i ? ", " : "", size - strlen(out) - 1);
+        strncat(out, names[i], size - strlen(out) - 1);
+    }
+}
+
+void jc_unknown_reference(JsonErrors *e, const char *path, const char *what, const char *name,
+                          const char *where, const char *const *names, int n) {
+    char list[MAX_ERROR_MESSAGE / 2];
+    jc_join(list, sizeof list, names, n);
+    const char *best = jc_closest(name, names, n);
+    if (n == 0) {
+        jc_error(e, path, "unknown_reference", "%s \"%s\" não existe (%s); não há nenhum declarado",
+                 what, name, where);
+    } else if (best != NULL) {
+        jc_error(e, path, "unknown_reference",
+                 "%s \"%s\" não existe (%s); você quis dizer \"%s\"? Opções: %s", what, name, where,
+                 best, list);
+    } else {
+        jc_error(e, path, "unknown_reference", "%s \"%s\" não existe (%s); opções: %s", what, name,
+                 where, list);
+    }
+}
+
 void jc_check_keys(const cJSON *obj, const char *path, const char *const *allowed,
                    JsonErrors *e) {
     jc_check_duplicates(obj, path, e);
+    int n = 0;
+    while (allowed[n] != NULL) n++;
     const cJSON *item;
     cJSON_ArrayForEach(item, obj) {
         bool ok = false;
-        for (int i = 0; allowed[i] != NULL; i++) {
+        for (int i = 0; i < n; i++) {
             if (strcmp(item->string, allowed[i]) == 0) { ok = true; break; }
         }
         if (ok) continue;
 
         char p[MAX_ERROR_TEXT];
         jc_child_path(p, sizeof p, path, item->string);
-        char list[MAX_ERROR_TEXT] = "";
-        for (int i = 0; allowed[i] != NULL; i++) {
-            strncat(list, i ? ", " : "", sizeof list - strlen(list) - 1);
-            strncat(list, allowed[i], sizeof list - strlen(list) - 1);
-        }
+        char list[MAX_ERROR_MESSAGE / 2];
+        jc_join(list, sizeof list, allowed, n);
         // Sugere o campo aceito mais parecido, se for bem parecido.
-        const char *best = NULL;
-        int best_d = 3;
-        for (int i = 0; allowed[i] != NULL; i++) {
-            int d = edit_distance(item->string, allowed[i]);
-            if (d < best_d) { best_d = d; best = allowed[i]; }
-        }
+        const char *best = jc_closest(item->string, allowed, n);
         if (best != NULL) {
             jc_error(e, p, "unknown_field",
                      "campo desconhecido; você quis dizer \"%s\"? Campos aceitos aqui: %s", best, list);
@@ -275,6 +305,24 @@ bool jc_read_string(const cJSON *obj, const char *key, const char *path, bool re
         return false;
     }
     snprintf(out, out_size, "%s", v->valuestring);
+    return true;
+}
+
+bool jc_read_bool(const cJSON *obj, const char *key, const char *path, bool required,
+                  bool fallback, bool *out, JsonErrors *e) {
+    char p[MAX_ERROR_TEXT];
+    jc_child_path(p, sizeof p, path, key);
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    *out = fallback;
+    if (v == NULL) {
+        if (required) jc_error(e, p, "missing_field", "campo obrigatório ausente; esperado true ou false");
+        return !required;
+    }
+    if (!cJSON_IsBool(v)) {
+        jc_error(e, p, "wrong_type", "esperado true ou false, veio %s", jc_type_name(v));
+        return false;
+    }
+    *out = cJSON_IsTrue(v);
     return true;
 }
 

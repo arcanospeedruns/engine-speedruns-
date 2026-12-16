@@ -33,6 +33,9 @@ add_executable(engine
     src/scene.c
     src/replay.c
     src/json_check.c
+    src/keys.c
+    src/scene_v2.c
+    src/world.c
     third_party/cjson/cJSON.c
 )
 target_include_directories(engine PRIVATE src third_party/cjson)

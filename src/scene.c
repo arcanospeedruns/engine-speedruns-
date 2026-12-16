@@ -2,8 +2,15 @@
 //
 // As regras gerais (campo desconhecido, chave repetida, tipo e faixa de
 // cada valor) ficam em json_check.c, que o replay também usa. Aqui ficam
-// só as partes da cena: quais campos existem, suas faixas, e as
-// referências entre eles (entidade -> sprite, id único).
+// as partes comuns às duas versões do formato (raiz, window, sprites) e a
+// versão 1 inteira. A versão 2 está em scene_v2.c.
+//
+// Versão 1 -> modelo da versão 2: uma cena v1 vira, na leitura, uma cena
+// do modelo novo equivalente. Cada entidade ganha o componente sprite, e
+// "input" vira o comportamento interno BEHAVIOR_V1_INPUT. As ações "left",
+// "right", "up" e "down" são criadas sozinhas (setas e WASD), que são os
+// nomes que os replays da v1 já usavam. Assim o resto da engine só conhece
+// um modelo.
 // Os erros são acumulados: a gente mostra todos de uma vez, não só o
 // primeiro, para que a correção aconteça numa rodada só.
 #include "scene.h"
@@ -14,41 +21,58 @@
 
 #include "cJSON.h"
 #include "json_check.h"
+#include "raylib.h"          // só os códigos de tecla (KEY_*) das ações da v1
+#include "scene_internal.h"
 
 // ---------------------------------------------------------------------------
 // Leitores que convertem para os tipos da cena (int, float, cor)
 // ---------------------------------------------------------------------------
 
-static void read_int(const cJSON *obj, const char *key, const char *path, bool required,
-                     int fallback, int min, int max, int *out, JsonErrors *e) {
+void sc_read_int(const cJSON *obj, const char *key, const char *path, bool required,
+                 int fallback, int min, int max, int *out, JsonErrors *e) {
     long long v;
     jc_read_int_range(obj, key, path, required, fallback, min, max, &v, e);
     *out = (int)v;  // jc_read_int_range garante que cabe (ou devolve o padrão)
 }
 
-static bool read_float(const cJSON *obj, const char *key, const char *path, bool required,
-                       float fallback, double min, double max, float *out, JsonErrors *e) {
+bool sc_read_float(const cJSON *obj, const char *key, const char *path, bool required,
+                   float fallback, double min, double max, float *out, JsonErrors *e) {
     double v;
     bool ok = jc_read_number(obj, key, path, required, fallback, min, max, &v, e);
     *out = (float)v;
     return ok;
 }
 
-// Par de números, como posição [x, y]. Valores limitados a ±1e7 pixels.
-static void read_pair(const cJSON *obj, const char *key, const char *path, bool required,
-                      const char *shape, float *a, float *b, JsonErrors *e) {
-    static const double zero2[2] = {0, 0};
-    double v[2];
-    jc_read_numbers(obj, key, path, required, 2, zero2, 1e7, v, shape, e);
+bool sc_read_pair(const cJSON *obj, const char *key, const char *path, bool required,
+                  const char *shape, float *a, float *b, JsonErrors *e) {
+    double v[2] = {*a, *b};  // padrão: o valor que já estava
+    bool ok = jc_read_numbers(obj, key, path, required, 2, v, NUMBER_LIMIT, v, shape, e);
     *a = (float)v[0];
     *b = (float)v[1];
+    return ok;
 }
 
-static void read_color(const cJSON *obj, const char *key, const char *path,
-                       SceneColor fallback, SceneColor *out, JsonErrors *e) {
+void sc_read_color(const cJSON *obj, const char *key, const char *path, SceneColor fallback,
+                   SceneColor *out, JsonErrors *e) {
     unsigned char c[4] = {fallback.r, fallback.g, fallback.b, fallback.a};
     jc_read_color(obj, key, path, c, e);
     *out = (SceneColor){c[0], c[1], c[2], c[3]};
+}
+
+const cJSON *sc_get_object(const cJSON *obj, const char *key, const char *path, bool required,
+                           const char *hint, JsonErrors *e) {
+    char p[MAX_ERROR_TEXT];
+    jc_child_path(p, sizeof p, path, key);
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (v == NULL) {
+        if (required) jc_error(e, p, "missing_field", "campo obrigatório ausente; esperado %s", hint);
+        return NULL;
+    }
+    if (!cJSON_IsObject(v)) {
+        jc_error(e, p, "wrong_type", "esperado %s, veio %s", hint, jc_type_name(v));
+        return NULL;
+    }
+    return v;
 }
 
 // ---------------------------------------------------------------------------
@@ -91,21 +115,14 @@ static bool resolve_path(char *out, size_t n, const char *scene_file, const char
 
 static void parse_window(const cJSON *root, Scene *s, JsonErrors *e) {
     const char *path = "$.window";
-    const cJSON *w = cJSON_GetObjectItemCaseSensitive(root, "window");
-    if (w == NULL) {
-        jc_error(e, path, "missing_field", "campo obrigatório ausente; esperado objeto");
-        return;
-    }
-    if (!cJSON_IsObject(w)) {
-        jc_error(e, path, "wrong_type", "esperado objeto, veio %s", jc_type_name(w));
-        return;
-    }
+    const cJSON *w = sc_get_object(root, "window", "$", true, "objeto", e);
+    if (w == NULL) return;
     static const char *const keys[] = {"width", "height", "title", "background", NULL};
     jc_check_keys(w, path, keys, e);
-    read_int(w, "width", path, true, 800, 64, 8192, &s->width, e);
-    read_int(w, "height", path, true, 450, 64, 8192, &s->height, e);
+    sc_read_int(w, "width", path, true, 800, 64, 8192, &s->width, e);
+    sc_read_int(w, "height", path, true, 450, 64, 8192, &s->height, e);
     jc_read_string(w, "title", path, false, "engine", s->title, sizeof s->title, e);
-    read_color(w, "background", path, (SceneColor){0, 0, 0, 255}, &s->background, e);
+    sc_read_color(w, "background", path, (SceneColor){0, 0, 0, 255}, &s->background, e);
 }
 
 static void parse_sprites(const cJSON *root, const char *scene_file, Scene *s, JsonErrors *e) {
@@ -154,15 +171,19 @@ static void parse_sprites(const cJSON *root, const char *scene_file, Scene *s, J
     }
 }
 
-static int find_sprite(const Scene *s, const char *name) {
+int sc_find_sprite(const Scene *s, const char *name) {
     for (int i = 0; i < s->sprite_count; i++) {
         if (strcmp(s->sprites[i].name, name) == 0) return i;
     }
     return -1;
 }
 
-static void parse_entity(const cJSON *obj, const char *path, Scene *s, Entity *ent,
-                         JsonErrors *e) {
+// ---------------------------------------------------------------------------
+// Versão 1
+// ---------------------------------------------------------------------------
+
+static void parse_entity_v1(const cJSON *obj, const char *path, Scene *s, Entity *ent,
+                            JsonErrors *e) {
     static const char *const keys[] = {"id", "sprite", "position", "velocity", "scale",
                                        "rotation", "tint", "input", NULL};
     jc_check_keys(obj, path, keys, e);
@@ -175,8 +196,9 @@ static void parse_entity(const cJSON *obj, const char *path, Scene *s, Entity *e
     }
 
     char sprite_name[MAX_NAME];
+    ent->has_sprite = true;
     if (jc_read_string(obj, "sprite", path, true, "", sprite_name, sizeof sprite_name, e)) {
-        ent->sprite = find_sprite(s, sprite_name);
+        ent->sprite = sc_find_sprite(s, sprite_name);
         if (ent->sprite < 0) {
             jc_child_path(p, sizeof p, path, "sprite");
             jc_error(e, p, "unknown_reference", "sprite \"%s\" não foi declarado em $.sprites",
@@ -184,29 +206,29 @@ static void parse_entity(const cJSON *obj, const char *path, Scene *s, Entity *e
         }
     }
 
-    read_pair(obj, "position", path, true, "[x, y]", &ent->x, &ent->y, e);
-    read_pair(obj, "velocity", path, false, "[vx, vy]", &ent->vx, &ent->vy, e);
-    read_float(obj, "scale", path, false, 1.0f, 0.001, 1000.0, &ent->scale, e);
-    read_float(obj, "rotation", path, false, 0.0f, -360000.0, 360000.0, &ent->rotation, e);
-    read_color(obj, "tint", path, (SceneColor){255, 255, 255, 255}, &ent->tint, e);
+    sc_read_pair(obj, "position", path, true, "[x, y]", &ent->x, &ent->y, e);
+    sc_read_pair(obj, "velocity", path, false, "[vx, vy]", &ent->vx, &ent->vy, e);
+    sc_read_float(obj, "scale", path, false, 1.0f, 0.001, 1000.0, &ent->scale, e);
+    sc_read_float(obj, "rotation", path, false, 0.0f, -360000.0, 360000.0, &ent->rotation, e);
+    sc_read_color(obj, "tint", path, (SceneColor){255, 255, 255, 255}, &ent->tint, e);
 
-    // "input": { "speed": 200 } — liga o controle pelo teclado (setas ou WASD).
-    const cJSON *input = cJSON_GetObjectItemCaseSensitive(obj, "input");
-    ent->has_input = false;
+    // "input": { "speed": 200 } — setas/WASD movem a entidade. Vira o
+    // comportamento interno v1_input, que usa as ações left/right/up/down.
+    const cJSON *input = sc_get_object(obj, "input", path, false,
+                                       "objeto { \"speed\": número }", e);
     if (input != NULL) {
         jc_child_path(p, sizeof p, path, "input");
-        if (!cJSON_IsObject(input)) {
-            jc_error(e, p, "wrong_type", "esperado objeto { \"speed\": número }, veio %s",
-                     jc_type_name(input));
-        } else {
-            static const char *const input_keys[] = {"speed", NULL};
-            jc_check_keys(input, p, input_keys, e);
-            ent->has_input = read_float(input, "speed", p, true, 0, 0.0, 1e6, &ent->input_speed, e);
-        }
+        static const char *const input_keys[] = {"speed", NULL};
+        jc_check_keys(input, p, input_keys, e);
+        Behavior *b = &ent->behaviors[0];
+        memset(b, 0, sizeof *b);
+        b->kind = BEHAVIOR_V1_INPUT;
+        if (sc_read_float(input, "speed", p, true, 0, 0.0, 1e6, &b->speed, e))
+            ent->behavior_count = 1;
     }
 }
 
-static void parse_entities(const cJSON *root, Scene *s, JsonErrors *e) {
+static void parse_entities_v1(const cJSON *root, Scene *s, JsonErrors *e) {
     const char *path = "$.entities";
     const cJSON *list = cJSON_GetObjectItemCaseSensitive(root, "entities");
     if (list == NULL) {
@@ -222,8 +244,8 @@ static void parse_entities(const cJSON *root, Scene *s, JsonErrors *e) {
     cJSON_ArrayForEach(item, list) {
         char p[MAX_ERROR_TEXT];
         jc_index_path(p, sizeof p, path, i);
-        if (s->entity_count >= MAX_ENTITIES) {
-            jc_error(e, p, "too_many", "entidades demais (máximo %d)", MAX_ENTITIES);
+        if (s->entity_count >= MAX_SCENE_ENTITIES) {
+            jc_error(e, p, "too_many", "entidades demais (máximo %d)", MAX_SCENE_ENTITIES);
             return;
         }
         if (!cJSON_IsObject(item)) {
@@ -231,7 +253,7 @@ static void parse_entities(const cJSON *root, Scene *s, JsonErrors *e) {
         } else {
             Entity *ent = &s->entities[s->entity_count];
             memset(ent, 0, sizeof *ent);
-            parse_entity(item, p, s, ent, e);
+            parse_entity_v1(item, p, s, ent, e);
             // id repetido é erro: o id é como a cena (e a IA) se refere à entidade.
             for (int j = 0; j < s->entity_count; j++) {
                 if (ent->id[0] && strcmp(s->entities[j].id, ent->id) == 0) {
@@ -245,6 +267,36 @@ static void parse_entities(const cJSON *root, Scene *s, JsonErrors *e) {
         }
         i++;
     }
+}
+
+// Ações fixas da versão 1, na ordem em que os replays antigos as listavam.
+static void add_v1_actions(Scene *s) {
+    static const struct { const char *name; int keys[2]; } v1[] = {
+        {"left", {KEY_LEFT, KEY_A}}, {"right", {KEY_RIGHT, KEY_D}},
+        {"up", {KEY_UP, KEY_W}},     {"down", {KEY_DOWN, KEY_S}},
+    };
+    for (int i = 0; i < 4; i++) {
+        ActionDef *a = &s->actions[i];
+        snprintf(a->name, sizeof a->name, "%s", v1[i].name);
+        a->key_count = 2;
+        a->keys[0] = v1[i].keys[0];
+        a->keys[1] = v1[i].keys[1];
+    }
+    s->action_count = 4;
+}
+
+int scene_find_action(const Scene *s, const char *name) {
+    for (int i = 0; i < s->action_count; i++) {
+        if (strcmp(s->actions[i].name, name) == 0) return i;
+    }
+    return -1;
+}
+
+int scene_find_var(const Scene *s, const char *name) {
+    for (int i = 0; i < s->var_count; i++) {
+        if (strcmp(s->vars[i].name, name) == 0) return i;
+    }
+    return -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -264,26 +316,36 @@ bool scene_load(const char *file_path, Scene *out, JsonErrors *errors) {
         return false;
     }
 
-    static const char *const keys[] = {"format", "version", "tick_rate", "window", "sprites",
-                                       "entities", NULL};
-    jc_check_keys(root, "$", keys, errors);
-
     // "format" e "version" deixam claro o que o arquivo é, e permitem mudar o
-    // formato no futuro sem quebrar cenas antigas em silêncio.
+    // formato sem quebrar cenas antigas em silêncio. A versão é lida
+    // primeiro porque decide quais campos existem.
     char format[MAX_NAME];
     if (jc_read_string(root, "format", "$", true, "", format, sizeof format, errors) &&
         strcmp(format, SCENE_FORMAT_NAME) != 0) {
         jc_error(errors, "$.format", "invalid_value", "esperado \"%s\", veio \"%s\"",
                  SCENE_FORMAT_NAME, format);
     }
-    int version;
-    read_int(root, "version", "$", true, 0, SCENE_FORMAT_VERSION, SCENE_FORMAT_VERSION,
-             &version, errors);
+    long long version;
+    bool version_ok = jc_read_int_range(root, "version", "$", true, 0, SCENE_VERSION_MIN,
+                                        SCENE_VERSION_MAX, &version, errors);
+    out->version = (int)version;
 
-    read_int(root, "tick_rate", "$", false, 60, 1, 1000, &out->tick_rate, errors);
+    static const char *const keys_v1[] = {"format", "version", "tick_rate", "window", "sprites",
+                                          "entities", NULL};
+    static const char *const keys_v2[] = {"format", "version", "tick_rate", "seed", "window",
+                                          "sprites", "actions", "vars", "prefabs", "entities",
+                                          "rules", NULL};
+    if (version_ok) jc_check_keys(root, "$", version == 1 ? keys_v1 : keys_v2, errors);
+
+    sc_read_int(root, "tick_rate", "$", false, 60, 1, 1000, &out->tick_rate, errors);
     parse_window(root, out, errors);
     parse_sprites(root, file_path, out, errors);  // antes das entidades, que se referem a eles
-    parse_entities(root, out, errors);
+    if (version_ok && version == 1) {
+        add_v1_actions(out);
+        parse_entities_v1(root, out, errors);
+    } else if (version_ok) {
+        sc_parse_v2(root, out, errors);
+    }
 
     cJSON_Delete(root);
     return errors->count == 0;
