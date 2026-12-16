@@ -1,20 +1,31 @@
 # engine
 
-Engine de jogos 2D pensada para ser programada por IA: a cena é descrita num
-JSON de formato rígido, a engine valida e aponta cada erro com o caminho exato
-do campo, e a simulação roda em passos de tempo fixo (mesma entrada, mesmo
-resultado).
+Engine de jogos 2D pensada para ser programada por IA: o jogo inteiro (cena,
+teclas, variáveis e lógica) é descrito num JSON de formato rígido, a engine
+valida e aponta cada erro com o caminho exato do campo, e a simulação roda em
+passos de tempo fixo (mesma entrada, mesmo resultado).
+
+A lógica não é código: são **comportamentos prontos** (`axis_move`,
+`bounce_window`...) e **regras** *quando evento, se condições, faça ações*,
+todas em JSON estruturado. Por quê: uma linguagem pequena e fechada, com
+validação antes de rodar e erros em formato fixo, é o que mais ajuda um modelo
+de linguagem a acertar (é a ideia de VGDL e PuzzleScript). Toda referência
+(tecla, ação, variável, tag, prefab, id) é conferida antes de o jogo rodar, com
+sugestão do nome mais parecido.
 
 Escrita em C com [raylib](https://www.raylib.com/). Gera executável nativo
 (Windows, Mac, Linux) e também roda no navegador via WebAssembly.
 
-## Estado atual (passo 1)
+## Estado atual (passo 2)
 
 - Loop principal com tempo fixo (`tick_rate` passos por segundo).
-- Janela, entrada pelo teclado (setas ou WASD) e desenho de sprites.
-- Cena carregada de JSON, com validador de erros estruturados.
+- Formato de cena versão 2: ações nomeadas (teclas), variáveis, prefabs,
+  componentes (forma, sprite, texto com `{variável}`, caixa de colisão, tags,
+  camada), comportamentos e regras. Sorteio determinístico com `seed`.
+- Cenas da versão 1 continuam funcionando (convertidas na leitura).
 - Modo sem tela (headless), replay de entradas e estado final em JSON.
-- Formato da cena: [docs/formato-cena.md](docs/formato-cena.md).
+- Formato completo, compacto para colar no prompt de uma IA:
+  [docs/formato-cena.md](docs/formato-cena.md).
 
 ## Compilar e rodar
 
@@ -28,10 +39,16 @@ No Linux, instale antes as bibliotecas de janela:
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 cd build
-./engine scenes/exemplo.json        # no Windows: Release\engine.exe scenes\exemplo.json
+./engine scenes/pong.json           # no Windows: Release\engine.exe scenes\pong.json
+./engine scenes/nave.json
+./engine scenes/exemplo.json        # cena da versão 1
 ```
 
-Setas ou WASD movem a nave azul. Esc fecha.
+- `pong.json`: W/S e setas movem as raquetes; R reinicia.
+- `nave.json`: setas (ou A/D) movem, espaço atira.
+- `exemplo.json`: setas ou WASD movem a nave azul.
+
+Esc fecha.
 
 ### Opções (o ciclo da IA)
 
@@ -39,7 +56,7 @@ Setas ou WASD movem a nave azul. Esc fecha.
 ./engine cena.json --check                                   # só valida, sem janela
 ./engine - --check < cena.json                               # cena pela entrada padrão
 ./engine cena.json --frames 120 --dump-state -               # roda 120 passos SEM TELA e imprime o estado
-./engine cena.json --frames 120 --inputs jogada.json --dump-state estado.json  # com entradas gravadas
+./engine cena.json --frames 120 --inputs jogada.json --dump-state estado.json  # com entradas gravadas (nomes de ação da cena)
 ./engine cena.json --frames 120 --screenshot quadro.png      # abre janela e salva o último quadro
 ```
 
@@ -66,13 +83,15 @@ ctest --test-dir build
 Cada teste roda a engine pelo script `tests/run_test.cmake` (`cmake -P`, igual
 em qualquer sistema), que confere o código de saída **e** a saída.
 
-- `tests/invalid/`: cenas erradas de propósito; o `.expect` ao lado tem uma
-  expressão regular por linha (caminho, `code`, trecho da mensagem), e todas
-  têm que aparecer na resposta.
-- `tests/invalid_replay/`: o mesmo para arquivos de entradas.
-- `tests/replay/` e `tests/golden/`: roda o exemplo com entradas gravadas e
-  compara o estado final byte a byte com o arquivo guardado; outro teste roda
-  duas vezes e exige saídas idênticas (determinismo).
+- `tests/invalid/` (v1) e `tests/invalid_v2/` (o pong com um erro de
+  propósito): o `.expect` ao lado tem uma expressão regular por linha
+  (caminho, `code`, trecho da mensagem), e todas têm que aparecer na resposta.
+- `tests/invalid_replay/` e `tests/invalid_replay_v2/`: o mesmo para arquivos de entradas.
+- `tests/replay/` e `tests/golden/`: roda as cenas com entradas gravadas e
+  confere o placar e as entidades no estado final (ex.: ninguém mexe no pong e
+  a esquerda pontua até o passo 120), ou compara byte a byte com o arquivo
+  guardado; outros testes rodam duas vezes e exigem saídas idênticas (determinismo).
+- `tests/scenes/`: cenas auxiliares (ex.: limite de entidades vivas).
 - Linha de comando: `--frames` inválido, opção repetida, cena pela entrada
   padrão, falha ao gravar o `--dump-state`.
 
@@ -93,9 +112,13 @@ empacotadas no `engine.data`.
 
 | arquivo | o que faz |
 |---------|-----------|
-| `src/main.c` | argumentos, janela, loop de tempo fixo, entrada, atualização e desenho |
-| `src/json_check.h`, `src/json_check.c` | validação comum de JSON: leitura do arquivo, chaves, tipos, faixas, erros com `code` |
-| `src/scene.h`, `src/scene.c` | estruturas da cena e validação dos campos dela |
+| `src/main.c` | argumentos, janela, loop de tempo fixo, teclado, desenho |
+| `src/json_check.h`, `src/json_check.c` | validação comum de JSON: leitura do arquivo, chaves, tipos, faixas, sugestões, erros com `code` |
+| `src/scene.h`, `src/scene.c` | estruturas da cena, partes comuns e a versão 1 (convertida para o modelo da v2) |
+| `src/scene_v2.c` | leitura e validação da versão 2: ações, variáveis, prefabs, componentes, comportamentos, regras |
+| `src/world.h`, `src/world.c` | o jogo rodando: passo da simulação, regras, spawn/destroy, estado em JSON |
+| `src/keys.h`, `src/keys.c` | tabela de nomes de tecla aceitos |
+| `src/rng.h` | sorteio determinístico (SplitMix64) |
 | `src/replay.h`, `src/replay.c` | entradas gravadas tick a tick |
 | `tests/` | script de teste, cenas e replays inválidos com o erro esperado, estado de referência |
 | `scenes/` | cenas de exemplo |
